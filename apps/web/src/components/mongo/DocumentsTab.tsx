@@ -50,6 +50,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
   /** Change pour recréer la barre de filtre avec un filtre rechargé. */
   const [filterKey, setFilterKey] = useState(0);
   const saved = useSavedFilters(target);
+  const [filtering, setFiltering] = useState(false);
   const [sort, setSort] = useState<MongoSort[]>([]);
   const [limit, setLimit] = useStored<number>(`mongo-page-size:${userId}`, 50);
   const [offset, setOffset] = useState(0);
@@ -220,6 +221,8 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
     <div className="data">
       <FilterBar
         key={filterKey}
+        open={filtering}
+        onToggle={() => setFiltering(!filtering)}
         fields={fields.data ?? []}
         applied={applied}
         onApply={(filter) => {
@@ -229,8 +232,9 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
           if (filter === applied) void client.invalidateQueries({ queryKey: scope });
           if (filter) saved.save.mutate({ filter });
         }}
-      />
-      <SavedFilters saved={saved} applied={applied} onLoad={load} />
+      >
+        <SavedFilters saved={saved} applied={applied} onLoad={load} />
+      </FilterBar>
 
       <div className="actions toolbar">
         {editable && <button onClick={() => openEditor(null)}>{t('data.addDocument')}</button>}

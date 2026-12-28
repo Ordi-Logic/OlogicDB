@@ -140,6 +140,11 @@ td .actions, td.actions > * { display: inline-flex; margin-right: 6px; }
 .subtabs button:focus-visible { outline-offset: -2px; }
 .data { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .filters { display: flex; flex-direction: column; gap: 4px; }
+.filter-panel { flex: none; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
+.filter-toggle { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 10px; background: none; text-align: left; }
+.filter-toggle code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.filter-panel > div:not([hidden]) { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.filter-footer { border-top: 1px solid var(--border); padding-top: 8px; }
 .spacer { flex: 1; }
 .grid { flex: 1; min-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
 .grid table { table-layout: fixed; width: max-content; min-width: 0; }
