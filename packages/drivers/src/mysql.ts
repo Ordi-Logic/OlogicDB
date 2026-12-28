@@ -3,7 +3,8 @@ import { sqlBuilder } from './builder';
 import { cancellable, collector, queryTimeout, toTables } from './run';
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
-import { sqlData, type Dialect, type Exec, type Param } from './sql';
+import { sqlAdmin } from './adminSql';
+import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `\`${id.replaceAll('`', '``')}\``;
@@ -169,11 +170,37 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     return session('', false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
-  const sql = { dialect, describe, session: <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => session(database, write, fn, true) };
+  const rawSession = <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => session(database, write, fn, true);
+  const sql = { dialect, describe, session: rawSession, transaction: inTransaction(rawSession) };
+
+  const admin = sqlAdmin({
+    engine: config.engine === 'mariadb' ? 'mariadb' : 'mysql',
+    query: <R>(_database: string, text: string, params: Param[] = []) =>
+      run(async (q) => q<R>(text, params)),
+    // MySQL valide chaque instruction DDL : pas de transaction possible.
+    // La base courante est nécessaire : la définition d'une vue nomme ses tables sans la préciser.
+    async run(database, statements) {
+      const conn = await connect(database);
+      try {
+        for (const statement of statements) await conn.query({ sql: statement, timeout });
+      } finally {
+        await conn.end().catch(() => conn.destroy());
+      }
+    },
+  });
 
   return {
     ...sqlData(sql),
     ...sqlBuilder(sql),
+    planAdmin: admin,
+    importRows: sqlImport(sql),
+
+    listUsers: () =>
+      run(async (q) =>
+        (await q<{ u: string; h: string }>(
+          "select user as u, host as h from mysql.user where user not like 'mysql.%' and user <> '' order by 1, 2",
+        )).map((r) => ({ username: String(r.u), host: String(r.h), details: '' })),
+      ),
 
     async runQuery(database, text, { maxRows, signal }) {
       const conn = await connect(database);

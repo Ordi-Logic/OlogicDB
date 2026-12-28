@@ -1,5 +1,5 @@
 import type { Filter, FilterOp, ObjectDescription, Values } from '@ologicdb/shared';
-import { DataError, type DataAccess, type ObjectRef, type RawValue } from './types';
+import { DataError, type DataAccess, type ImportRow, type ObjectRef, type RawValue } from './types';
 
 export type Param = string | number | boolean | null;
 export interface Result {
@@ -32,6 +32,10 @@ export interface Dialect {
 export interface Sql {
   dialect: Dialect;
   session<T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T>;
+  /** Plusieurs écritures validées ensemble ou pas du tout. */
+  transaction<T>(database: string, fn: (exec: Exec) => Promise<T>): Promise<T>;
+  /** Enveloppe un INSERT d'import (MSSQL : colonnes d'identité). */
+  importWrapper?(exec: Exec, ref: ObjectRef, columns: string[]): Promise<(insert: string) => string>;
   describe(exec: Exec, ref: ObjectRef): Promise<ObjectDescription>;
 }
 
@@ -161,3 +165,61 @@ export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
       }),
   };
 }
+
+/** Regroupe les lignes consécutives ayant les mêmes colonnes, pour des INSERT multiples. */
+export function batches(rows: Values[], maxParams = 2000, maxRows = 500): { columns: string[]; rows: Values[] }[] {
+  const result: { columns: string[]; signature: string; rows: Values[] }[] = [];
+  for (const row of rows) {
+    const columns = Object.keys(row);
+    const signature = JSON.stringify(columns);
+    const last = result.at(-1);
+    const size = Math.max(1, Math.min(maxRows, Math.floor(maxParams / (columns.length || 1))));
+    if (last && columns.length && last.signature === signature && last.rows.length < size) last.rows.push(row);
+    else result.push({ columns, signature, rows: [row] });
+  }
+  return result;
+}
+
+export function sqlImport({ dialect: d, describe, transaction, importWrapper }: Sql) {
+  return (ref: ObjectRef, rows: ImportRow[]): Promise<number> =>
+    transaction(ref.database, async (exec) => {
+      const description = await describe(exec, ref);
+      const values = rows as Values[];
+      const names = [...new Set(values.flatMap((r) => Object.keys(r)))];
+      for (const name of names) {
+        const column = description.columns.find((c) => c.name === name);
+        if (!column) throw new DataError('invalid_column', name);
+        if (d.readOnly?.(column) ?? BINARY.test(column.type)) throw new DataError('not_editable', name);
+      }
+      const wrap = (await importWrapper?.(exec, ref, names)) ?? ((sql: string) => sql);
+      let done = 0;
+      for (const batch of batches(values)) {
+        const params: Param[] = [];
+        const tuple = (row: Values) => `(${batch.columns.map((c) => d.param(params.push(row[c]!))).join(', ')})`;
+        const sql = batch.columns.length
+          ? wrap(`insert into ${d.table(ref)} (${batch.columns.map(d.quote).join(', ')}) values ${batch.rows.map(tuple).join(', ')}`)
+          : d.insertDefaults(d.table(ref));
+        await exec(sql, params).catch((err: Error) => {
+          throw new DataError('invalid_import', `${done + 1}–${done + batch.rows.length} : ${err.message}`);
+        });
+        done += batch.rows.length;
+      }
+      return done;
+    });
+}
+
+/** Transaction sur les moteurs dont la session garde une seule connexion. */
+export const inTransaction =
+  (session: Sql['session']): Sql['transaction'] =>
+  (database, fn) =>
+    session(database, true, async (exec) => {
+      await exec('begin');
+      try {
+        const result = await fn(exec);
+        await exec('commit');
+        return result;
+      } catch (err) {
+        await exec('rollback').catch(() => {});
+        throw err;
+      }
+    });

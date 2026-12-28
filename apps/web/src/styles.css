@@ -115,3 +115,8 @@ pre { margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6
 .builder input[type='number'] { width: 90px; }
 .page.object > * { flex-shrink: 0; }
 .page.object > .data { flex: 1; flex-shrink: 1; }
+
+.column-row { display: flex; gap: 6px; align-items: flex-start; }
+.column-row > .column-fields { flex: 1; }
+.column-fields > input:not([type='checkbox']) { width: 9rem; }
+dialog:has(.column-row) { width: min(920px, 96vw); }

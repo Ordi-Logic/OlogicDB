@@ -148,7 +148,7 @@ export interface SavedQuery {
 export interface AuditEntry {
   at: number;
   username: string;
-  action: 'insert' | 'update' | 'delete' | 'export' | 'query';
+  action: 'insert' | 'update' | 'delete' | 'export' | 'query' | 'import' | 'ddl' | 'dbuser';
   connection: string;
   target: string;
   /** Identifiant de ligne ou colonnes touchées, jamais les valeurs écrites. */
@@ -164,3 +164,92 @@ export function csvField(value: unknown): string {
 /** BOM : sans lui, Excel lit mal les accents. */
 export const toCsvText = (columns: string[], rows: unknown[][]) =>
   `\uFEFF${[columns, ...rows].map((r) => r.map(csvField).join(',')).join('\r\n')}\r\n`;
+
+export const IMPORT_MAX_ROWS = 100_000;
+/** Taille maximale du fichier importé, en caractères. */
+export const IMPORT_MAX_SIZE = 10 * 1024 * 1024;
+export const GRANT_LEVELS = ['read', 'write', 'all'] as const;
+export type GrantLevel = (typeof GRANT_LEVELS)[number];
+
+export type DefaultSpec = { kind: 'value'; value: string } | { kind: 'now' };
+export interface ColumnSpec {
+  name: string;
+  type: string;
+  nullable: boolean;
+  primaryKey: boolean;
+  autoIncrement: boolean;
+  default?: DefaultSpec;
+}
+interface Target {
+  schema?: string;
+  name: string;
+}
+interface Account {
+  username: string;
+  /** MySQL et MariaDB : un compte est le couple utilisateur@hôte. */
+  host?: string;
+}
+export type AdminOp =
+  | { kind: 'createDatabase'; name: string; /** MongoDB : une base n'existe qu'avec une collection. */ collection?: string }
+  | { kind: 'dropDatabase'; name: string }
+  | (Target & { kind: 'createTable'; columns: ColumnSpec[] })
+  | (Target & { kind: 'renameTable'; to: string })
+  | (Target & { kind: 'truncateTable' | 'dropTable' | 'dropView' })
+  | (Target & { kind: 'addColumn'; column: ColumnSpec })
+  /** Seules les propriétés présentes sont modifiées ; `default: null` retire la valeur par défaut. */
+  | (Target & { kind: 'alterColumn'; column: string; type?: string; nullable?: boolean; default?: DefaultSpec | null })
+  | (Target & { kind: 'renameColumn'; column: string; to: string })
+  | (Target & { kind: 'dropColumn'; column: string })
+  | (Target & { kind: 'createIndex'; index: string; columns: { name: string; dir: 'asc' | 'desc' }[]; unique: boolean })
+  | (Target & { kind: 'dropIndex'; index: string })
+  /** SQL : `definition` est un SELECT. MongoDB : un pipeline JSON appliqué à `source`. */
+  | (Target & { kind: 'createView'; definition: string; source?: string })
+  | (Account & { kind: 'createUser'; password: string })
+  | (Account & { kind: 'setPassword'; password: string })
+  | (Account & { kind: 'dropUser' })
+  | (Account & { kind: 'revoke' })
+  | (Account & { kind: 'grant'; level: GrantLevel });
+export type AdminKind = AdminOp['kind'];
+
+const TABLE_OPS: AdminKind[] = ['createTable', 'renameTable', 'truncateTable', 'dropTable', 'createIndex', 'dropIndex', 'createView', 'dropView'];
+const COLUMN_OPS: AdminKind[] = ['addColumn', 'renameColumn', 'dropColumn'];
+const DATABASE_OPS: AdminKind[] = ['createDatabase', 'dropDatabase'];
+const USER_OPS: AdminKind[] = ['createUser', 'setPassword', 'dropUser', 'grant', 'revoke'];
+const SERVER: AdminKind[] = [...TABLE_OPS, ...COLUMN_OPS, 'alterColumn', ...DATABASE_OPS, ...USER_OPS];
+
+export const ADMIN_SUPPORT: Record<Engine, readonly AdminKind[]> = {
+  postgres: SERVER,
+  mysql: SERVER,
+  mariadb: SERVER,
+  mssql: SERVER,
+  sqlite: [...TABLE_OPS, ...COLUMN_OPS],
+  mongodb: [...TABLE_OPS, ...DATABASE_OPS, ...USER_OPS],
+};
+/** Réservées aux administrateurs : elles dépassent le contenu d'une base. */
+export const ADMIN_ONLY: readonly AdminKind[] = [...DATABASE_OPS, ...USER_OPS];
+
+/** Nom à retaper pour confirmer une action qui détruit quelque chose ; null sinon. */
+export function destroys(op: AdminOp): string | null {
+  switch (op.kind) {
+    case 'dropDatabase':
+    case 'dropTable':
+    case 'dropView':
+    case 'truncateTable':
+      return op.name;
+    case 'dropColumn':
+      return op.column;
+    case 'dropIndex':
+      return op.index;
+    case 'dropUser':
+      return op.username;
+    default:
+      return null;
+  }
+}
+
+export interface DbUser {
+  username: string;
+  host?: string;
+  /** Attributs propres au moteur : rôles, super-utilisateur, compte désactivé… */
+  details: string;
+}

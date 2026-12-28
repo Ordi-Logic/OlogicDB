@@ -2,7 +2,8 @@ import pg from 'pg';
 import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { sqlBuilder } from './builder';
 import { cancellable, collector, toTables } from './run';
-import { sqlData, type Dialect, type Exec, type Param } from './sql';
+import { sqlAdmin } from './adminSql';
+import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `"${id.replaceAll('"', '""')}"`;
@@ -136,11 +137,31 @@ export function postgres(config: ConnectionConfig): Adapter {
     return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
-  const sql = { dialect, session, describe: describeWith };
+  const sql = { dialect, session, transaction: inTransaction(session), describe: describeWith };
+
+  const admin = sqlAdmin({
+    engine: 'postgres',
+    // La base de maintenance, jamais celle qu'on voudrait supprimer.
+    query: <R>(database: string, text: string, params: Param[] = []) =>
+      session(database || 'postgres', false, async (exec) => (await exec(text, params)).rows as R[]),
+    run: (database, statements, atomic) =>
+      (atomic ? inTransaction(session) : <T>(d: string, fn: (exec: Exec) => Promise<T>) => session(d, true, fn))(database || 'postgres', async (exec) => {
+        for (const statement of statements) await exec(statement);
+      }),
+  });
 
   return {
     ...sqlData(sql),
     ...sqlBuilder(sql),
+    planAdmin: admin,
+    importRows: sqlImport(sql),
+
+    listUsers: () =>
+      run('', async (q) =>
+        (await q<{ n: string; s: boolean; c: boolean; l: boolean }>(
+          "select rolname as n, rolsuper as s, rolcreatedb as c, rolcanlogin as l from pg_roles where rolname !~ '^pg_' and rolcanlogin order by 1",
+        )).map((r) => ({ username: r.n, details: [r.s && 'superuser', r.c && 'createdb'].filter(Boolean).join(', ') })),
+      ),
 
     async runQuery(database, text, { maxRows, signal }) {
       const client = await connect(database);

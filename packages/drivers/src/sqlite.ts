@@ -3,8 +3,9 @@ import { sqlBuilder } from './builder';
 import { queryTimeout, toTables } from './run';
 import { runSqlite } from './sqliteRun';
 import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
-import { sqlData, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
+import { sqlAdmin } from './adminSql';
+import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
+import { DataError, NotFoundError, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
 
 const quote = (id: string) => `"${id.replaceAll('"', '""')}"`;
 
@@ -83,11 +84,27 @@ export function sqlite(config: ConnectionConfig): Adapter {
     return session('main', false, (exec) => fn(async <R>(sql: string) => (await exec(sql)).rows as R[]));
   }
 
-  const source = { dialect, session, describe: describeWith };
+  const source = { dialect, session, transaction: inTransaction(session), describe: describeWith };
+
+  const admin = sqlAdmin({
+    engine: 'sqlite',
+    query: <R>(database: string, text: string, params: Param[] = []) =>
+      session(database, false, async (exec) => (await exec(text, params)).rows as R[]),
+    // prepare() n'admet qu'une instruction : une définition de vue ne peut pas en enchaîner d'autres.
+    run: (database, statements) =>
+      inTransaction(session)(database, async (exec) => {
+        for (const statement of statements) await exec(statement);
+      }),
+  });
 
   return {
     ...sqlData(source),
     ...sqlBuilder(source),
+    planAdmin: admin,
+    importRows: sqlImport(source),
+    listUsers: async () => {
+      throw new DataError('unsupported_operation');
+    },
 
     runQuery: (_database, text, { maxRows, signal }) =>
       runSqlite({ file: config.file, readonly: !!config.readOnly, sql: text, maxRows }, queryTimeout(config), signal),

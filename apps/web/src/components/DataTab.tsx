@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { EXPORT_MAX_ROWS, FILTER_OPS, PAGE_SIZES, type DataPage, type Filter, type Sort, type Values } from '@ologicdb/shared/model';
 import { api, download } from '../api';
 import { CellValue, cellText } from './CellValue';
+import { ImportDialog } from './ImportDialog';
 import { DocumentEditor, RowEditor } from './RowEditor';
 import type { ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
@@ -23,6 +24,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
   const [limit, setLimit] = useState<number>(PAGE_SIZES[0]);
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<Editing>(null);
+  const [importing, setImporting] = useState(false);
 
   const url = `/connections/${target.connectionId}`;
   const object = { db: target.database, schema: target.schema, name: target.name };
@@ -112,6 +114,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
 
       <div className="actions toolbar">
         {editable && <button onClick={() => openEditor(null)}>{t(documents ? 'data.addDocument' : 'data.addRow')}</button>}
+        {editable && <button onClick={() => setImporting(true)}>{t('admin.import')}</button>}
         <button onClick={() => void client.invalidateQueries({ queryKey: scope })}>{t('common.refresh')}</button>
         <button onClick={() => exporting.mutate('csv')} disabled={exporting.isPending}>{t('data.exportCsv')}</button>
         <button onClick={() => exporting.mutate('json')} disabled={exporting.isPending}>{t('data.exportJson')}</button>
@@ -180,6 +183,18 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
         </div>
       )}
 
+      {importing && (
+        <ImportDialog
+          url={url}
+          object={object}
+          documents={documents}
+          onClose={() => setImporting(false)}
+          onDone={() => {
+            count.reset();
+            void client.invalidateQueries({ queryKey: scope });
+          }}
+        />
+      )}
       {editing && page && !documents && (
         <RowEditor
           title={t(editing.index === null ? 'data.addRow' : 'data.editRow')}

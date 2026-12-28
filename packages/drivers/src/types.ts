@@ -1,4 +1,4 @@
-import type { BuilderSpec, DbObject, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { AdminOp, BuilderSpec, DbObject, DbUser, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -76,7 +76,24 @@ export interface QueryAccess {
   listColumns(database: string): Promise<TableColumns[]>;
 }
 
-export interface Adapter extends DataAccess, QueryAccess {
+/** Opération d'administration préparée : ce qui sera exécuté, puis son exécution. */
+export interface AdminPlan {
+  /** Instructions lisibles, mots de passe masqués. */
+  statements: string[];
+  execute(): Promise<void>;
+}
+
+export interface AdminAccess {
+  planAdmin(database: string, op: AdminOp): Promise<AdminPlan>;
+  /** Comptes du serveur (MongoDB : de la base d'authentification). */
+  listUsers(database: string): Promise<DbUser[]>;
+  /** Retourne le nombre de lignes insérées. En SQL, tout est annulé à la première erreur. */
+  importRows(ref: ObjectRef, rows: ImportRow[]): Promise<number>;
+}
+/** SQL : valeurs par colonne. MongoDB : valeurs à interpréter, ou document en Extended JSON. */
+export type ImportRow = Record<string, Scalar> | { document: string };
+
+export interface Adapter extends DataAccess, QueryAccess, AdminAccess {
   /** Retourne la version du serveur. */
   test(): Promise<string>;
   listDatabases(): Promise<string[]>;
@@ -89,7 +106,7 @@ export const TIMEOUT_MS = 10_000;
 
 export class NotFoundError extends Error {}
 
-export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled';
+export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled' | 'unsupported_operation' | 'invalid_import';
 export class DataError extends Error {
   constructor(public code: DataErrorCode, public detail?: string) {
     super(code);

@@ -9,6 +9,7 @@ import { HttpError } from '../errors';
 import { remote } from '../remote';
 import { resolveSqlitePath } from '../sqlitePath';
 import type { StoredConnection, StoredUser } from '../store';
+import { adminRoutes } from './admin';
 import { dataRoutes } from './data';
 import { queryRoutes } from './query';
 
@@ -132,6 +133,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
 
   dataRoutes(app, ctx, { authorized, open });
   queryRoutes(app, ctx, { authorized, open });
+  adminRoutes(app, ctx, { authorized, open });
 
   app.get<Id>('/api/connections/:id/databases', async (req) => {
     const adapter = await explore(req);

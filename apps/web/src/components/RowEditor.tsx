@@ -1,35 +1,24 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Cell, DataPage, Scalar, Values } from '@ologicdb/shared/model';
 import { cellText } from './CellValue';
+import { Modal } from './Modal';
 import { ErrorMessage } from './ui';
 
-/** Fenêtre modale : le navigateur gère le focus et la touche Échap. */
-function Modal({ title, onClose, onSubmit, error, busy, children }: {
+/** Fenêtre d'édition : enregistrer ou annuler. */
+function Editor({ title, onClose, onSubmit, error, busy, children }: {
   title: string; onClose: () => void; onSubmit: () => void; error: unknown; busy: boolean; children: React.ReactNode;
 }) {
   const { t } = useTranslation();
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    if (!ref.current?.open) ref.current?.showModal();
-  }, []);
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={title}>
-      <form
-        onSubmit={(e: FormEvent) => {
-          e.preventDefault();
-          onSubmit();
-        }}
-      >
-        <h3>{title}</h3>
-        {children}
-        <ErrorMessage error={error} />
-        <div className="actions">
-          <button className="primary" disabled={busy}>{t('common.save')}</button>
-          <button type="button" onClick={onClose}>{t('common.cancel')}</button>
-        </div>
-      </form>
-    </dialog>
+    <Modal title={title} onClose={onClose} onSubmit={onSubmit}>
+      {children}
+      <ErrorMessage error={error} />
+      <div className="actions">
+        <button className="primary" disabled={busy}>{t('common.save')}</button>
+        <button type="button" onClick={onClose}>{t('common.cancel')}</button>
+      </div>
+    </Modal>
   );
 }
 
@@ -52,7 +41,7 @@ export function RowEditor({ columns, row, onSave, ...modal }: Common & { columns
   };
 
   return (
-    <Modal {...modal} onSubmit={() => onSave(changes)}>
+    <Editor {...modal} onSubmit={() => onSave(changes)}>
       {columns.map((column, i) => {
         const original = row?.[i] ?? null;
         const locked = column.readOnly || (original !== null && typeof original === 'object');
@@ -100,7 +89,7 @@ export function RowEditor({ columns, row, onSave, ...modal }: Common & { columns
           </div>
         );
       })}
-    </Modal>
+    </Editor>
   );
 }
 
@@ -108,9 +97,9 @@ export function DocumentEditor({ initial, onSave, ...modal }: Common & { initial
   const { t } = useTranslation();
   const [text, setText] = useState(initial);
   return (
-    <Modal {...modal} onSubmit={() => onSave(text)}>
+    <Editor {...modal} onSubmit={() => onSave(text)}>
       <textarea className="document" aria-label={t('data.document')} spellCheck={false} rows={20} value={text} onChange={(e) => setText(e.target.value)} />
       <small>{t('data.documentHelp')}</small>
-    </Modal>
+    </Editor>
   );
 }

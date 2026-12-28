@@ -3,7 +3,8 @@ import { sqlBuilder } from './builder';
 import { cancellable, collector, toTables } from './run';
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
-import { sqlData, type Dialect, type Exec, type Param } from './sql';
+import { sqlAdmin } from './adminSql';
+import { sqlData, sqlImport, type Dialect, type Exec, type Param, type Sql } from './sql';
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `[${id.replaceAll(']', ']]')}]`;
@@ -164,15 +165,39 @@ export function mssql(config: ConnectionConfig): Adapter {
   async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
     const pool = await connect(database);
     try {
-      return await fn(async (text, params = []) => {
-        const request = pool.request();
-        params.forEach((value, i) => request.input(`p${i + 1}`, value));
-        // rowsAffected inclurait les lignes touchées par d'éventuels déclencheurs.
-        const write = /^(update|delete) /.test(text);
-        const result = await request.query(write ? `${text}; select @@rowcount as n` : text);
-        const rows = (result.recordset ?? []) as unknown as Record<string, unknown>[];
-        return write ? { rows: [], affected: Number(rows[0]?.n) } : { rows, affected: 0 };
-      });
+      return await fn(executor(() => pool.request()));
+    } finally {
+      await pool.close().catch(() => {});
+    }
+  }
+
+  function executor(request: () => sql.Request): Exec {
+    return async (text, params = []) => {
+      const next = request();
+      params.forEach((value, i) => next.input(`p${i + 1}`, value));
+      // rowsAffected inclurait les lignes touchées par d'éventuels déclencheurs.
+      const write = /^(update|delete) /.test(text);
+      const result = await next.query(write ? `${text}; select @@rowcount as n` : text);
+      const rows = (result.recordset ?? []) as unknown as Record<string, unknown>[];
+      return write ? { rows: [], affected: Number(rows[0]?.n) } : { rows, affected: 0 };
+    };
+  }
+
+  /** Le pool recycle sa connexion entre les requêtes : seul l'objet Transaction la retient. */
+  async function transaction<T>(database: string, fn: (exec: Exec, request: () => sql.Request) => Promise<T>): Promise<T> {
+    const pool = await connect(database);
+    try {
+      const tx = new sql.Transaction(pool);
+      await tx.begin();
+      try {
+        const request = () => new sql.Request(tx);
+        const result = await fn(executor(request), request);
+        await tx.commit();
+        return result;
+      } catch (err) {
+        await tx.rollback().catch(() => {});
+        throw err;
+      }
     } finally {
       await pool.close().catch(() => {});
     }
@@ -182,11 +207,47 @@ export function mssql(config: ConnectionConfig): Adapter {
     return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
-  const source = { dialect, session, describe: describeWith };
+  const importWrapper: Sql['importWrapper'] = async (exec, ref, columns) => {
+    const table = dialect.table(ref);
+    const { rows } = await exec('select name from sys.identity_columns where object_id = object_id(@p1)', [table]);
+    if (!rows.some((r) => columns.includes(r.name as string))) return (insert) => insert;
+    // Dans le même lot : le réglage ne survivrait pas à l'instruction paramétrée.
+    return (insert) => `set identity_insert ${table} on; ${insert}; set identity_insert ${table} off`;
+  };
+  const source = { dialect, session, transaction, describe: describeWith, importWrapper };
+
+  const admin = sqlAdmin({
+    engine: 'mssql',
+    query: <R>(database: string, text: string, params: Param[] = []) =>
+      session(database || 'master', false, async (exec) => (await exec(text, params)).rows as R[]),
+    async run(database, statements, atomic) {
+      const run = async (request: () => sql.Request) => {
+        // batch() et non query() : CREATE VIEW doit être seul dans son lot.
+        for (const statement of statements) await request().batch(statement);
+      };
+      if (atomic) return transaction(database || 'master', (_exec, request) => run(request));
+      const pool = await connect(database || 'master');
+      try {
+        await run(() => pool.request());
+      } finally {
+        await pool.close().catch(() => {});
+      }
+    },
+  });
 
   return {
     ...sqlData(source),
     ...sqlBuilder(source),
+    planAdmin: admin,
+    importRows: sqlImport(source),
+
+    listUsers: () =>
+      run('', async (q) =>
+        (await q<{ n: string; d: boolean; a: number }>(
+          `select name as n, is_disabled as d, is_srvrolemember('sysadmin', name) as a from sys.server_principals
+            where type = 'S' and name not like '##%' order by 1`,
+        )).map((r) => ({ username: r.n, details: [r.a === 1 && 'sysadmin', r.d && 'disabled'].filter(Boolean).join(', ') })),
+      ),
 
     async runQuery(database, text, { maxRows, signal }) {
       const pool = await connect(database);

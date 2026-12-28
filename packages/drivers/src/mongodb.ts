@@ -1,5 +1,6 @@
 import { MongoClient, type Document } from 'mongodb';
 import type { ColumnInfo } from '@ologicdb/shared';
+import { mongoAdmin } from './mongodbAdmin';
 import { mongoData } from './mongodbData';
 import { mongoQuery } from './mongodbQuery';
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig } from './types';
@@ -30,6 +31,7 @@ export function mongodb(config: ConnectionConfig): Adapter {
 
   return {
     ...mongoData(run, config.timeoutMs ?? TIMEOUT_MS),
+    ...mongoAdmin(run, config.database || 'admin'),
     ...mongoQuery(run, config.timeoutMs ?? TIMEOUT_MS),
 
     test: () => run(async (c) => {

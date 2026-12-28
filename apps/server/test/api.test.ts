@@ -225,6 +225,64 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect((await call('GET', `${base}/queries`, undefined, admin)).body.some((q: { id: string }) => q.id === saved.id)).toBe(false);
     });
 
+    it('réserve l’administration selon le rôle, avec aperçu et confirmation', async () => {
+      const base = `/api/connections/${connectionId}`;
+      await call('PATCH', `/api/users/${readerId}`, { role: 'reader' }, admin);
+      const run = (op: object, cookie = admin, extra: object = {}) => call('POST', `${base}/admin`, { db: 'main', op, ...extra }, cookie);
+      const column = { name: 'id', type: 'integer', nullable: false, primaryKey: true };
+      const create = { kind: 'createTable', name: 'stock', columns: [column, { name: 'label', type: 'text', nullable: true }] };
+      const tables = async () => (await call('GET', `${base}/objects?db=main`, undefined, admin)).body.map((o: { name: string }) => o.name);
+
+      expect((await run(create, reader)).status).toBe(403);
+      expect((await call('POST', `${base}/import`, { db: 'main', name: 'product', format: 'json', content: '[]' }, reader)).status).toBe(403);
+
+      const preview = await run(create, admin, { preview: true });
+      expect(preview.body.statements[0]).toContain('create table "stock"');
+      expect(await tables()).not.toContain('stock');
+      expect((await run(create)).status).toBe(200);
+      expect(await tables()).toContain('stock');
+
+      expect((await run({ kind: 'createUser', username: 'x', password: 'motdepasse' })).body.error).toBe('unsupported_operation');
+      const bad = { ...create, name: 'b', columns: [{ ...column, type: 'integer); drop table product; --' }] };
+      expect((await run(bad)).body.error).toBe('invalid_input');
+
+      const drop = { kind: 'dropTable', name: 'stock' };
+      expect((await run(drop)).body.error).toBe('confirmation_required');
+      expect((await run(drop, admin, { confirm: 'product' })).body.error).toBe('confirmation_required');
+
+      // Un éditeur modifie la structure, mais ne touche ni aux bases ni aux comptes.
+      await call('PATCH', `/api/users/${readerId}`, { role: 'editor' }, admin);
+      expect((await run({ kind: 'dropDatabase', name: 'main' }, reader, { confirm: 'main' })).status).toBe(403);
+      expect((await run({ kind: 'createUser', username: 'x', password: 'motdepasse' }, reader)).status).toBe(403);
+      expect((await call('GET', `${base}/users?db=main`, undefined, reader)).status).toBe(403);
+      expect((await run(drop, reader, { confirm: 'stock' })).status).toBe(200);
+      expect(await tables()).not.toContain('stock');
+
+      const log = (await call('GET', '/api/audit', undefined, admin)).body as { action: string; target: string; detail: string }[];
+      expect(log[0]).toMatchObject({ action: 'ddl', target: 'main.stock', detail: 'drop table "stock"' });
+    });
+
+    it('importe un CSV exporté, en entier ou pas du tout', async () => {
+      const base = `/api/connections/${connectionId}`;
+      const send = (content: string, format = 'csv') => call('POST', `${base}/import`, { db: 'main', name: 'product', format, content }, admin);
+      const rows = async () => (await call('POST', `${base}/browse`, { db: 'main', name: 'product' }, admin)).body.rows;
+
+      // Le texte neutralisé à l'export retrouve sa valeur ; vide non cité = NULL.
+      expect((await send('\uFEFFid,label\r\n10,"\'=1+1, ""a""\r\nb"\r\n11,\r\n12,""\r\n')).body).toEqual({ count: 3 });
+      expect((await rows()).slice(1)).toEqual([[10, '=1+1, "a"\r\nb'], [11, null], [12, '']]);
+
+      expect((await send('id,label\n20,a\n10,doublon')).body.error).toBe('invalid_import');
+      expect((await send('id,label\n21,a,trop')).body.error).toBe('invalid_import');
+      expect((await send('id,inconnue\n22,a')).body.error).toBe('invalid_column');
+      expect((await send('{"id":23}', 'json')).body.error).toBe('invalid_import');
+      expect(await rows()).toHaveLength(4);
+      expect((await send('[{"id":24,"label":{"a":1}},{"id":25}]', 'json')).body).toEqual({ count: 2 });
+      expect((await rows()).at(-2)).toEqual([24, '{"a":1}']);
+
+      const log = (await call('GET', '/api/audit', undefined, admin)).body as { action: string; detail: string }[];
+      expect(log[0]).toMatchObject({ action: 'import', detail: 'json, 2' });
+    });
+
     it('conserve la configuration après redémarrage', async () => {
       const reopened = await openStore(dataDir, readBootstrap(dataDir, vault)!);
       expect((await reopened.listUsers()).map((u) => u.username)).toEqual(['lea', 'root']);

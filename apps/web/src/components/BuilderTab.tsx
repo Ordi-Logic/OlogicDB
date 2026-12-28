@@ -35,7 +35,7 @@ export function BuilderTab({ target, canQuery, onOpenQuery }: { target: Database
     queries: chosen.map((name) => {
       const table = find(name);
       return {
-        ...describeQuery({ connectionId: target.connectionId, connectionName: '', database: target.database, schema: table?.schema, name: table?.name ?? '', kind: 'table' as const }),
+        ...describeQuery({ connectionId: target.connectionId, connectionName: '', engine: target.engine, database: target.database, schema: table?.schema, name: table?.name ?? '', kind: 'table' as const }),
         enabled: !!table,
       };
     }),

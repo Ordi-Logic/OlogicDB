@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGGREGATES, ENGINES, FILTER_OPS, LANGUAGES, ROLES, THEMES } from './model';
+import { AGGREGATES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -101,3 +101,57 @@ export const buildSchema = z.object({
     limit,
   }),
 });
+
+const newName = z.string().trim().min(1).max(128).refine((s) => !s.includes('\0'), 'name');
+const existing = z.string().min(1).max(256);
+/** Type de colonne : mots, taille entre parenthèses, tableau. Rien qui puisse clore l'instruction. */
+const columnType = z
+  .string()
+  .trim()
+  .max(80)
+  .regex(/^[A-Za-z_][A-Za-z0-9_ ]*(\(\s*(\d+|max)\s*(,\s*-?\d+\s*)?\))?[A-Za-z ]*(\[\])?$/);
+const defaultSpec = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('value'), value: z.string().max(1000) }),
+  z.object({ kind: z.literal('now') }),
+]);
+const columnSpec = z.object({
+  name: newName,
+  type: columnType,
+  nullable: z.boolean(),
+  primaryKey: z.boolean().default(false),
+  autoIncrement: z.boolean().default(false),
+  default: defaultSpec.optional(),
+});
+const object = { schema: z.string().min(1).optional(), name: existing };
+const account = { username: newName, host: z.string().trim().min(1).max(255).optional() };
+const password = z.string().min(8).max(128).refine((s) => !s.includes('\0'), 'password');
+
+export const adminOpSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('createDatabase'), name: newName, collection: newName.optional() }),
+  z.object({ kind: z.literal('dropDatabase'), name: existing }),
+  z.object({ kind: z.literal('createTable'), ...object, name: newName, columns: z.array(columnSpec).max(200) }),
+  z.object({ kind: z.literal('renameTable'), ...object, to: newName }),
+  z.object({ kind: z.literal('truncateTable'), ...object }),
+  z.object({ kind: z.literal('dropTable'), ...object }),
+  z.object({ kind: z.literal('dropView'), ...object }),
+  z.object({ kind: z.literal('addColumn'), ...object, column: columnSpec }),
+  z.object({
+    kind: z.literal('alterColumn'), ...object, column: existing,
+    type: columnType.optional(), nullable: z.boolean().optional(), default: defaultSpec.nullable().optional(),
+  }),
+  z.object({ kind: z.literal('renameColumn'), ...object, column: existing, to: newName }),
+  z.object({ kind: z.literal('dropColumn'), ...object, column: existing }),
+  z.object({
+    kind: z.literal('createIndex'), ...object, index: newName, unique: z.boolean(),
+    columns: z.array(z.object({ name: existing, dir: z.enum(['asc', 'desc']) })).min(1).max(16),
+  }),
+  z.object({ kind: z.literal('dropIndex'), ...object, index: existing }),
+  z.object({ kind: z.literal('createView'), ...object, name: newName, definition: z.string().trim().min(1).max(100_000), source: existing.optional() }),
+  z.object({ kind: z.literal('createUser'), ...account, password }),
+  z.object({ kind: z.literal('setPassword'), ...account, password }),
+  z.object({ kind: z.literal('dropUser'), ...account }),
+  z.object({ kind: z.literal('grant'), ...account, level: z.enum(GRANT_LEVELS) }),
+  z.object({ kind: z.literal('revoke'), ...account }),
+]);
+export const adminSchema = z.object({ db: database, op: adminOpSchema, preview: z.boolean().default(false), confirm: z.string().optional() });
+export const importSchema = target.extend({ format: z.enum(['csv', 'json']), content: z.string().min(1).max(IMPORT_MAX_SIZE) });

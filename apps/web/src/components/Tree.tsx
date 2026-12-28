@@ -8,6 +8,7 @@ import { ErrorMessage } from './ui';
 export interface ObjectTarget {
   connectionId: string;
   connectionName: string;
+  engine: Engine;
   database: string;
   schema?: string;
   name: string;
@@ -103,10 +104,14 @@ function ObjectParts({ target, documents }: { target: ObjectTarget; documents: b
 interface TreeProps {
   connections: ConnectionSummary[];
   onOpen: (o: ObjectTarget) => void;
-  onTool: (tool: 'query' | 'builder', target: DatabaseTarget) => void;
+  onTool: (tool: Tool, target: DatabaseTarget) => void;
+  /** L'utilisateur peut modifier la structure. */
+  canWrite: boolean;
 }
+export type Tool = 'query' | 'builder' | 'admin';
+const ICONS: Record<Tool, string> = { query: '⌨', builder: '🧩', admin: '🛠' };
 
-export function Tree({ connections, onOpen, onTool }: TreeProps) {
+export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
   const { t } = useTranslation();
 
   function objects(c: ConnectionSummary, database: string, schema?: string) {
@@ -115,7 +120,7 @@ export function Tree({ connections, onOpen, onTool }: TreeProps) {
         queryKey={['tree', c.id, 'objects', database, schema]}
         queryFn={() => api<DbObject[]>(`/connections/${c.id}/objects?${params({ db: database, schema })}`)}
         render={(o) => {
-          const target = { connectionId: c.id, connectionName: c.name, database, schema, name: o.name, kind: o.kind };
+          const target = { connectionId: c.id, connectionName: c.name, engine: c.engine, database, schema, name: o.name, kind: o.kind };
           return (
             <Node
               key={o.name}
@@ -146,8 +151,8 @@ export function Tree({ connections, onOpen, onTool }: TreeProps) {
                   key={database}
                   icon="🗄"
                   label={database}
-                  actions={(['query', 'builder'] as const)
-                    .filter((tool) => tool === 'builder' || c.canQuery)
+                  actions={(['query', 'builder', 'admin'] as const)
+                    .filter((tool) => (tool === 'query' ? c.canQuery : tool === 'builder' || canWrite))
                     .map((tool) => (
                       <button
                         key={tool}
@@ -156,7 +161,7 @@ export function Tree({ connections, onOpen, onTool }: TreeProps) {
                         aria-label={`${t(`tools.${tool}`)} ${database}`}
                         onClick={() => onTool(tool, { connectionId: c.id, connectionName: c.name, engine: c.engine, database })}
                       >
-                        {tool === 'query' ? '⌨' : '🧩'}
+                        {ICONS[tool]}
                       </button>
                     ))}
                 >

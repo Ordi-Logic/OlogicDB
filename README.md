@@ -13,18 +13,19 @@ Disponible :
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
 - éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
 - constructeur visuel : jointures, filtres, tri, agrégats ;
-- journal des écritures, exportations et requêtes saisies (administrateurs) ;
+- administration : bases, tables et collections, colonnes, index, vues, comptes des bases, import CSV et JSON ;
+- journal des écritures, exportations, imports, changements de structure et requêtes saisies (administrateurs) ;
 - interface français / anglais, thèmes clair, sombre et système.
 
-À venir : administration (tables, index, utilisateurs des bases, import), LDAP et SSO, assistant IA, application de bureau.
+À venir : LDAP et SSO, assistant IA, application de bureau.
 
 ## Rôles
 
 | Rôle | Droits sur les connexions attribuées |
 |---|---|
 | Lecteur | consulter, exporter, utiliser le constructeur ; saisir des requêtes seulement avec un compte en lecture seule |
-| Éditeur | en plus, ajouter, modifier et supprimer des données, saisir des requêtes |
-| Administrateur | tout, sur toutes les connexions, plus la gestion des comptes et le journal |
+| Éditeur | en plus, ajouter, modifier, supprimer et importer des données, modifier la structure (tables, colonnes, index, vues), saisir des requêtes |
+| Administrateur | tout, sur toutes les connexions, plus la création et la suppression de bases, les comptes des bases, les utilisateurs d'OlogicDB et le journal |
 
 Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base elle-même, donnez à la connexion un compte aux droits limités.
 
@@ -38,6 +39,26 @@ Une requête s'exécute avec **tous les droits du compte de base** de la connexi
 - **PostgreSQL et MSSQL** acceptent plusieurs instructions à la fois ; MySQL, MariaDB et SQLite une seule.
 - Une requête est interrompue au bout de 60 secondes. Le résultat est limité à 100, 1 000 ou 10 000 lignes.
 - **MSSQL** : dans l'éditeur, les grands décimaux perdent en précision et les dates sont arrondies à la milliseconde ; convertissez en `nvarchar` si la valeur exacte compte.
+
+## Administration
+
+L'onglet **Structure** d'une table porte les actions sur ses colonnes et ses index. Le bouton 🛠 d'une base dans l'explorateur ouvre la création de tables et de vues, et, pour les administrateurs, la gestion des bases et des comptes. L'import se fait depuis la grille de données.
+
+Chaque opération affiche les instructions exactes avant de les exécuter (mots de passe masqués). Supprimer ou vider demande de retaper le nom, et le journal garde les instructions. Une base supprimée ne se récupère que par une sauvegarde.
+
+| | PostgreSQL, MySQL, MariaDB, MSSQL | SQLite | MongoDB |
+|---|---|---|---|
+| Tables ou collections, index, vues | oui | oui | oui |
+| Ajouter, renommer, supprimer une colonne | oui | oui | sans objet |
+| Modifier le type, la nullité ou la valeur par défaut | oui | non | sans objet |
+| Créer, supprimer une base | oui | non | oui |
+| Comptes et droits | oui | sans objet | oui |
+
+- **Import** : CSV avec ligne d'en-tête (champ vide non cité = `NULL`) ou tableau JSON ; 100 000 lignes et 10 Mo au plus. En SQL tout est annulé à la première erreur (sauf tables MySQL non transactionnelles) ; sous MongoDB les documents déjà insérés restent. Sous PostgreSQL, importer des identifiants explicites n'avance pas la séquence.
+- **MySQL et MariaDB** valident chaque instruction de structure : une opération en plusieurs étapes n'est pas annulable.
+- **MySQL 8 sans TLS** : la première authentification d'un compte `caching_sha2_password` est refusée par le pilote. Activez TLS sur la connexion, notamment pour un compte en lecture seule fraîchement créé.
+- **Droits** : les niveaux « lecture », « lecture et écriture » et « tous les droits » portent sur la base affichée. Sous PostgreSQL ils couvrent les schémas existants et les tables que créera ensuite le compte de la connexion.
+- Les clés étrangères et les schémas se gèrent dans l'éditeur de requêtes.
 
 ## Limites de l'édition
 

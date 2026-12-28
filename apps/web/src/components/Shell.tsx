@@ -1,17 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { ConnectionSummary, User } from '@ologicdb/shared';
+import type { AdminOp, ConnectionSummary, User } from '@ologicdb/shared';
 import { api } from '../api';
 import { signOut } from '../session';
 import { AccountPage } from './AccountPage';
+import { AdminTab } from './AdminTab';
 import { AuditPage } from './AuditPage';
 import { BuilderTab } from './BuilderTab';
 import { ConnectionsPage } from './ConnectionsPage';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
 import { QueryTab } from './QueryTab';
-import { Tree, type DatabaseTarget, type ObjectTarget } from './Tree';
+import { Tree, type DatabaseTarget, type ObjectTarget, type Tool } from './Tree';
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
@@ -21,6 +22,7 @@ type Tab = { id: string; title: string; connectionId: string } & (
   | { kind: 'object'; target: ObjectTarget }
   | { kind: 'query'; target: DatabaseTarget; initial?: string }
   | { kind: 'builder'; target: DatabaseTarget }
+  | { kind: 'admin'; target: DatabaseTarget }
 );
 
 const clampWidth = (w: number) => Math.min(Math.max(w, 180), Math.round(window.innerWidth * 0.6));
@@ -49,7 +51,7 @@ export function Shell({ user }: { user: User }) {
       id: JSON.stringify([target.connectionId, target.database, target.schema, target.name]),
     });
   /** Avec `initial`, un nouvel onglet à chaque fois ; sinon l'onglet existant de la base est repris. */
-  const openTool = (kind: 'query' | 'builder', target: DatabaseTarget, initial?: string) =>
+  const openTool = (kind: Tool, target: DatabaseTarget, initial?: string) =>
     show({
       kind, target, initial, connectionId: target.connectionId,
       title: `${t(`tools.${kind}`)} · ${target.database}`,
@@ -58,6 +60,29 @@ export function Shell({ user }: { user: User }) {
   const close = (id: string) => {
     setTabs(tabs.filter((x) => x.id !== id));
     if (active === id) setActive('home');
+  };
+
+  /** Après un changement de structure : relire, et fermer les onglets d'objets disparus. */
+  const changed = (connectionId: string, database: string, op: AdminOp) => {
+    const gone = (tab: Tab) => {
+      if (tab.connectionId !== connectionId) return false;
+      if (op.kind === 'dropDatabase') return tab.target.database === op.name;
+      if (op.kind !== 'dropTable' && op.kind !== 'dropView' && op.kind !== 'renameTable') return false;
+      return tab.kind === 'object' && tab.target.database === database && tab.target.schema === op.schema && tab.target.name === op.name;
+    };
+    const closed = tabs.filter(gone).map((x) => x.id);
+    setTabs((current) => current.filter((x) => !closed.includes(x.id)));
+    if (closed.includes(active)) setActive('home');
+    // L'objet disparu ne doit pas être relu par l'onglet qui se ferme ou le nœud qui disparaît.
+    if (op.kind === 'dropTable' || op.kind === 'dropView' || op.kind === 'renameTable') {
+      client.removeQueries({ queryKey: ['tree', connectionId, 'describe', database, op.schema, op.name] });
+      client.removeQueries({ queryKey: ['data', connectionId, database, op.schema, op.name] });
+    }
+    if (op.kind === 'dropDatabase') {
+      client.removeQueries({ predicate: ({ queryKey: k }) => k[1] === connectionId && (k[0] === 'data' ? k[2] : k[3]) === op.name });
+    }
+    // Invalider et non réinitialiser : l'arbre reste déplié pendant la relecture.
+    for (const key of ['tree', 'data']) void client.invalidateQueries({ queryKey: [key, connectionId] });
   };
 
   const resize = (next: number) => {
@@ -122,7 +147,12 @@ export function Shell({ user }: { user: User }) {
           {/* Les onglets restent montés pour conserver filtres, tri et page en changeant d'onglet. */}
           {visible.map((tab) => (
             <div key={tab.id} className="page object" hidden={active !== tab.id}>
-              {tab.kind === 'object' && <ObjectPage target={tab.target} canWrite={user.role !== 'reader'} />}
+              {tab.kind === 'object' && (
+                <ObjectPage target={tab.target} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
+              )}
+              {tab.kind === 'admin' && (
+                <AdminTab target={tab.target} isAdmin={user.role === 'admin'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
+              )}
               {tab.kind === 'query' && <QueryTab target={tab.target} initial={tab.initial} />}
               {tab.kind === 'builder' && (
                 <BuilderTab target={tab.target} canQuery={canQuery(tab.connectionId)} onOpenQuery={(text) => openTool('query', tab.target, text)} />
@@ -147,7 +177,7 @@ export function Shell({ user }: { user: User }) {
             <button title={t('common.refresh')} aria-label={t('common.refresh')} onClick={() => void client.resetQueries({ queryKey: ['tree'] })}>⟳</button>
           </div>
           <ErrorMessage error={connections.error} />
-          <Tree connections={connections.data ?? []} onOpen={openObject} onTool={openTool} />
+          <Tree connections={connections.data ?? []} onOpen={openObject} onTool={openTool} canWrite={user.role !== 'reader'} />
         </aside>
       </div>
     </div>
