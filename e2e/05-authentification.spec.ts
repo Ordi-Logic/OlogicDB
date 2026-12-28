@@ -77,7 +77,7 @@ test('réglage de LDAP et du SSO, puis connexion par chacun', async ({ page }) =
   await expect(page.getByRole('row', { name: /^bob LDAP/ })).toBeVisible();
   await expect(page.getByRole('row', { name: /^ada SSO/ })).toBeVisible();
   await page.getByRole('button', { name: /^(Audit log|Journal)$/ }).click();
-  await page.getByRole('button', { name: /^(Access and configuration|Accès et configuration)$/ }).click();
+  await page.getByRole('tab', { name: /^(Access and configuration|Accès et configuration)$/ }).click();
   await expect(page.getByRole('cell', { name: 'account_not_allowed' })).toBeVisible();
 
   expect(problems).toEqual([]);

@@ -5,7 +5,7 @@ import type { AdminKind, AdminOp, MongoDatabaseInfo } from '@ologicdb/shared/mod
 import { api } from '../../api';
 import { AdminDialog } from '../AdminDialog';
 import type { DatabaseTarget } from '../Tree';
-import { ErrorMessage } from '../ui';
+import { ErrorMessage, Tabs } from '../ui';
 import { Accounts } from './Accounts';
 import { bytes } from './format';
 import { Operations, ServerStatus } from './ServerStatus';
@@ -37,8 +37,8 @@ export function ServerPage({ target, isAdmin, onOpen, onChanged, onConsole, visi
     <>
       <h2>{target.connectionName}</h2>
       {isAdmin && (
-        <div className="actions views">
-          {SECTIONS.map((s) => <button key={s} aria-pressed={section === s} onClick={() => setSection(s)}>{t(`mongo.server.sections.${s}`)}</button>)}
+        <div className="actions">
+          <Tabs items={SECTIONS.map((s) => ({ id: s, label: t(`mongo.server.sections.${s}`) }))} value={section} onChange={setSection} />
           <button onClick={onConsole}>{t('mongo.server.console')}</button>
         </div>
       )}

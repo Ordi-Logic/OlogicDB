@@ -15,7 +15,7 @@ import { ValidationTab } from './mongo/ValidationTab';
 import { DocumentsTab } from './mongo/DocumentsTab';
 import { InfoTab } from './mongo/InfoTab';
 import { describeQuery, type ObjectSection, type ObjectTarget } from './Tree';
-import { ErrorMessage } from './ui';
+import { ErrorMessage, Tabs } from './ui';
 
 function Table({ title, head, rows }: { title: string; head: string[]; rows: ReactNode[][] }) {
   const { t } = useTranslation();
@@ -156,11 +156,7 @@ export function ObjectPage({ target, userId, section, onSection, canWrite, onCha
     <>
       <h2>{bucket ?? target.name}</h2>
       <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
-      <div className="actions views">
-        {sections.map((s) => (
-          <button key={s} aria-pressed={section === s} onClick={() => onSection(s)}>{label(s)}</button>
-        ))}
-      </div>
+      <Tabs items={sections.map((s) => ({ id: s, label: label(s) }))} value={section} onChange={onSection} />
       {documents ? (
         <>
           {visited.has('data') && (

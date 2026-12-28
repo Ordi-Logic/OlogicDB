@@ -125,7 +125,11 @@ td .actions, td.actions > * { display: inline-flex; margin-right: 6px; }
 [hidden] { display: none !important; }
 .page.object { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .page.object > p { margin: 0; }
-.views button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
+.subtabs { display: flex; flex: none; gap: 2px; max-width: 100%; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.subtabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 6px 6px 0 0; background: none; color: var(--muted); white-space: nowrap; }
+.subtabs button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.subtabs button[aria-selected='true'] { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
+.subtabs button:focus-visible { outline-offset: -2px; }
 .data { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .filters { display: flex; flex-direction: column; gap: 4px; }
 .spacer { flex: 1; }
@@ -172,7 +176,6 @@ a.button { text-align: center; text-decoration: none; color: inherit; border: 1p
 a.button:hover { background: var(--hover); }
 .auth-settings { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
 .auth-settings p { margin: 0; }
-.views { flex: none; }
 .assistant textarea { width: 100%; box-sizing: border-box; }
 .assistant p { margin: 4px 0; }
 .assistant pre { max-height: 240px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 12px; }
@@ -181,7 +184,6 @@ a.button:hover { background: var(--hover); }
 .page.object > .section { flex: 1; flex-shrink: 1; }
 .badge { margin-left: 4px; color: var(--muted); }
 td .badge { margin: 0; }
-.toggle-button[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); }
 .filter-editor .code-editor { height: 110px; min-height: 60px; }
 .grid th.resizable { position: sticky; }
 .column-resizer { position: absolute; top: 0; right: -3px; bottom: 0; width: 7px; cursor: col-resize; touch-action: none; z-index: 1; }

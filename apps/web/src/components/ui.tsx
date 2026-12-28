@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { KeyboardEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../api';
 
@@ -22,5 +22,42 @@ export function Field({ label, help, children }: { label: string; help?: string;
       {children}
       {help && <small>{help}</small>}
     </label>
+  );
+}
+
+export interface TabItem<T extends string> {
+  id: T;
+  label: string;
+  disabled?: boolean;
+}
+
+/** Onglets : un seul est choisi ; les flèches, Début et Fin passent de l'un à l'autre. */
+export function Tabs<T extends string>({ items, value, onChange }: { items: readonly TabItem<T>[]; value: T; onChange: (id: T) => void }) {
+  const move = (e: KeyboardEvent<HTMLDivElement>) => {
+    const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')];
+    const at = buttons.indexOf(e.target as HTMLButtonElement);
+    const to = { ArrowLeft: at - 1, ArrowRight: at + 1, Home: 0, End: buttons.length - 1 }[e.key];
+    if (to === undefined || at < 0) return;
+    e.preventDefault();
+    const next = buttons[(to + buttons.length) % buttons.length]!;
+    next.focus();
+    next.click();
+  };
+  return (
+    <div className="subtabs" role="tablist" onKeyDown={move}>
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="tab"
+          aria-selected={value === item.id}
+          tabIndex={value === item.id ? 0 : -1}
+          disabled={item.disabled}
+          onClick={() => value !== item.id && onChange(item.id)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
   );
 }

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { fromFilter, MONGO_OPS, toFilter, VALUELESS_OPS, type FilterRow, type MongoField, type VisualFilter } from '@ologicdb/shared/model';
+import { Tabs } from '../ui';
 
 const CodeEditor = lazy(() => import('../CodeEditor'));
 
@@ -83,8 +84,7 @@ export function FilterBar({ fields, applied, onApply }: { fields: MongoField[]; 
         </div>
       )}
       <div className="actions">
-        <button type="button" aria-pressed={mode === 'visual'} className="toggle-button" onClick={() => mode === 'json' && toVisual()}>{t('mongo.visual')}</button>
-        <button type="button" aria-pressed={mode === 'json'} className="toggle-button" onClick={() => mode === 'visual' && toJson()}>JSON</button>
+        <Tabs items={[{ id: 'visual', label: t('mongo.visual') }, { id: 'json', label: 'JSON' }]} value={mode} onChange={(m) => (m === 'visual' ? toVisual() : toJson())} />
         {mode === 'visual' && (
           <button type="button" onClick={() => setVisual({ ...visual, rows: [...visual.rows, { field: fields[0]?.path ?? '_id', op: 'eq', value: '' }] })}>
             {t('data.addFilter')}

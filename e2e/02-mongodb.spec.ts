@@ -160,6 +160,7 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   const aside = page.locator('aside');
   const main = page.locator('main');
   const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const onglet = (name: string) => main.getByRole('tab', { name, exact: true }).filter({ visible: true });
 
   // Le nom de la connexion ouvre la liste des bases, celui d'une base ses collections.
   await aside.getByRole('button', { name: 'Mongo', exact: true }).click();
@@ -192,7 +193,7 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   await page.getByLabel('Value', { exact: true }).fill('Lyon');
   await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(page.getByText('22 in total')).toBeVisible();
-  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
   const editor = main.locator('.filter-editor');
   await expect(editor).toContainText('"lieu.ville": "Lyon"');
   await editor.locator('.view-lines').click();
@@ -203,21 +204,21 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   await page.keyboard.press('Delete');
   await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(page.getByText('5 in total')).toBeVisible();
-  await page.getByRole('button', { name: 'Visual' }).click();
+  await page.getByRole('tab', { name: 'Visual' }).click();
   await expect(page.getByText('Filter too complex')).toBeVisible();
 
-  await button('Tree').click();
+  await onglet('Tree').click();
   await expect(main.locator('.document-card')).toHaveCount(5);
-  await button('JSON documents').click();
+  await onglet('JSON documents').click();
   await expect(main.locator('.document-card pre').first()).toContainText('"$date"');
   await page.screenshot({ path: 'test-results/mongodb-documents.png' });
 
   // Infos puis retour : filtre et affichage conservés.
-  await button('Info').click();
+  await onglet('Info').click();
   await expect(main.getByText('Danger zone')).toBeVisible();
   await expect(main.locator('.facts')).toContainText('45');
   await page.screenshot({ path: 'test-results/mongodb-infos.png' });
-  await button('Documents').click();
+  await onglet('Documents').click();
   await expect(page.getByText('5 in total')).toBeVisible();
 
   // Une vue : lecture seule, source et pipeline.
@@ -225,7 +226,7 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   await aside.getByRole('button', { name: 'pairs', exact: true }).click();
   await expect(main.getByText('23 in total').filter({ visible: true })).toBeVisible();
   await expect(button('Add document')).toHaveCount(0);
-  await button('Info').click();
+  await onglet('Info').click();
   await expect(main.locator('.info:visible .view-lines')).toContainText('$mod');
   await expect(button('Rename')).toHaveCount(0);
 
@@ -250,6 +251,7 @@ test('écriture MongoDB : documents, sélection, index, agrégation et vues', as
   const main = page.locator('main');
   const dialog = page.getByRole('dialog');
   const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const onglet = (name: string) => main.getByRole('tab', { name, exact: true }).filter({ visible: true });
   const cell = (name: string) => main.getByRole('cell', { name, exact: true }).filter({ visible: true });
   const stored = (id: string) => db.collection<{ _id: string }>('taches').findOne({ _id: id });
 
@@ -293,7 +295,7 @@ test('écriture MongoDB : documents, sélection, index, agrégation et vues', as
   expect(await db.collection('taches').countDocuments()).toBe(3);
 
   // Index.
-  await button('Indexes').click();
+  await onglet('Indexes').click();
   await button('Create an index').click();
   await dialog.getByLabel('Field', { exact: true }).fill('titre');
   await dialog.getByLabel('Unique').check();
@@ -302,7 +304,7 @@ test('écriture MongoDB : documents, sélection, index, agrégation et vues', as
   await expect(main.getByRole('button', { name: 'Delete _id_' })).toHaveCount(0);
 
   // Agrégation et favori.
-  await button('Aggregation').click();
+  await onglet('Aggregation').click();
   const editor = main.locator('.aggregate:visible .code-editor');
   await editor.locator('.view-lines').click();
   await page.keyboard.press('Control+A');
@@ -325,7 +327,7 @@ test('écriture MongoDB : documents, sélection, index, agrégation et vues', as
   await dialog.getByRole('button', { name: 'Execute' }).click();
   await button('ouvertes').click();
   await expect(cell('t3')).toBeVisible();
-  await button('Info').click();
+  await onglet('Info').click();
   const pipeline = main.locator('.info:visible .code-editor');
   await pipeline.locator('.view-lines').click();
   await page.keyboard.press('Control+A');
@@ -334,7 +336,7 @@ test('écriture MongoDB : documents, sélection, index, agrégation et vues', as
   await page.keyboard.press('Delete');
   await button('Save').click();
   await expect(main.getByText('Saved', { exact: true })).toBeVisible();
-  await button('Documents').click();
+  await onglet('Documents').click();
   await expect(main.getByText('1 in total').filter({ visible: true })).toBeVisible();
   await expect(cell('t2')).toBeVisible();
 
@@ -361,7 +363,7 @@ test('outils MongoDB sur les documents : formulaire, explain, lot, import et exp
 
   // Formulaire typé.
   await page.getByRole('button', { name: 'Edit 1', exact: true }).click();
-  await dialog.getByRole('button', { name: 'Form' }).click();
+  await dialog.getByRole('tab', { name: 'Form' }).click();
   await dialog.getByLabel('n', { exact: true }).fill('100');
   await dialog.getByLabel('Type lot').selectOption('long');
   await dialog.getByLabel('Field name').fill('nom');
@@ -373,7 +375,7 @@ test('outils MongoDB sur les documents : formulaire, explain, lot, import et exp
   expect(await stock.countDocuments({ _id: 's00', n: 100, lot: { $type: 'long' } })).toBe(1);
 
   // Explain et index proposé.
-  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
   await main.locator('.filter-editor .view-lines').click();
   await page.keyboard.insertText('{"lot": 1}');
   await page.keyboard.press('Control+Shift+End');
@@ -431,6 +433,7 @@ test('agrégation visuelle et favoris de filtre', async ({ page }) => {
 
   const main = page.locator('main');
   const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const onglet = (name: string) => main.getByRole('tab', { name, exact: true }).filter({ visible: true });
   await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
   await button('e2e_visuel').click();
   await button('ventes').click();
@@ -452,9 +455,9 @@ test('agrégation visuelle et favoris de filtre', async ({ page }) => {
   await expect(main.getByLabel('Value', { exact: true })).toHaveValue('Metz');
 
   // Étapes construites sans écrire de JSON.
-  await button('Aggregation').click();
+  await onglet('Aggregation').click();
   const tab = main.locator('.aggregate:visible');
-  await tab.getByRole('button', { name: 'Visual', exact: true }).click();
+  await tab.getByRole('tab', { name: 'Visual', exact: true }).click();
   await tab.getByRole('button', { name: 'Delete 1' }).click();
   await tab.getByLabel('Stage', { exact: true }).selectOption('$group');
   await tab.getByRole('button', { name: 'Add stage' }).click();
@@ -468,7 +471,7 @@ test('agrégation visuelle et favoris de filtre', async ({ page }) => {
   await tab.getByRole('button', { name: 'Run', exact: true }).click();
   await expect(tab.getByText(/^2 results/)).toBeVisible();
   await page.screenshot({ path: 'test-results/mongodb-constructeur.png' });
-  await tab.getByRole('button', { name: 'JSON', exact: true }).click();
+  await tab.getByRole('tab', { name: 'JSON', exact: true }).click();
   await expect(tab.locator('.view-lines')).toContainText('$group');
 
   await db.dropDatabase();
@@ -486,18 +489,19 @@ test('schéma, validation, collection plafonnée et compactage', async ({ page }
   const main = page.locator('main');
   const dialog = page.getByRole('dialog');
   const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const onglet = (name: string) => main.getByRole('tab', { name, exact: true }).filter({ visible: true });
   await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
   await button('e2e_schema').click();
   await button('gens').click();
 
-  await button('Schema').click();
+  await onglet('Schema').click();
   await expect(main.getByText('Sample of 3 documents')).toBeVisible();
   await button('Values ville').click();
   await page.screenshot({ path: 'test-results/mongodb-schema.png' });
   await button('"Metz"').click();
   await expect(main.getByText('1 in total')).toBeVisible();
 
-  await button('Validation').click();
+  await onglet('Validation').click();
   await button('Propose from a sample').click();
   await expect(main.getByLabel('Field 1', { exact: true })).not.toHaveValue('');
   await button('+ Field').click();
@@ -511,7 +515,7 @@ test('schéma, validation, collection plafonnée et compactage', async ({ page }
   await expect(main.getByText('Saved', { exact: true })).toBeVisible();
   await expect(db.collection('gens').insertOne({ nom: 'Dee' })).rejects.toThrow();
 
-  await button('Info').click();
+  await onglet('Info').click();
   await button('Compact').click();
   await expect(main.getByText(/^Space freed/)).toBeVisible();
 
@@ -543,6 +547,7 @@ test('GridFS : envoi, aperçu, propriétés, téléchargement et suppression', a
   const main = page.locator('main');
   const dialog = page.getByRole('dialog');
   const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const onglet = (name: string) => main.getByRole('tab', { name, exact: true }).filter({ visible: true });
   await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
   await button('e2e_fichiers').click();
   await button('docs').click();
@@ -572,7 +577,7 @@ test('GridFS : envoi, aperçu, propriétés, téléchargement et suppression', a
   await button('Delete pixel.png').click();
   await expect(main.getByText('1 in total')).toBeVisible();
 
-  await button('Info').click();
+  await onglet('Info').click();
   await button('Find orphan chunks').click();
   await expect(main.getByText('0 orphan chunks')).toBeVisible();
   await button('Delete the bucket').click();
@@ -597,17 +602,18 @@ test('serveur MongoDB : état, opérations, comptes et console', async ({ page }
   const main = page.locator('main');
   const dialog = page.getByRole('dialog');
   const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const onglet = (name: string) => main.getByRole('tab', { name, exact: true }).filter({ visible: true });
   await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
-  await button('Status').click();
+  await onglet('Status').click();
   await expect(main.getByText('Standalone')).toBeVisible();
   await expect(main.getByText('Operations per second')).toBeVisible();
   await page.waitForTimeout(4500);
   await page.screenshot({ path: 'test-results/mongodb-serveur.png' });
 
-  await button('Current operations').click();
+  await onglet('Current operations').click();
   await expect(main.getByRole('button', { name: 'Refresh', exact: true }).filter({ visible: true })).toBeVisible();
 
-  await button('Users and roles').click();
+  await onglet('Users and roles').click();
   await button('New account').click();
   await dialog.getByLabel('Authentication database').fill('e2e_comptes');
   await dialog.getByLabel('Username').fill('nina');
@@ -668,20 +674,21 @@ test('corbeille : activation, suppression, restauration et vidage', async ({ pag
   const aside = page.locator('aside');
   const main = page.locator('main');
   const button = (name: string) => main.getByRole('button', { name, exact: true });
+  const onglet = (name: string) => main.getByRole('tab', { name, exact: true });
   await aside.getByRole('button', { name: 'Mongo', exact: true }).click();
   await aside.getByRole('button', { name: 'e2e_corbeille', exact: true }).click();
   await aside.getByRole('button', { name: 'notes', exact: true }).click();
 
-  await button('Trash').click();
+  await onglet('Trash').click();
   await expect(main.getByText('Trash disabled')).toBeVisible();
   await button('Enable trash').click();
   await expect(main.getByText('kept for 30 days')).toBeVisible();
 
-  await button('Documents').click();
+  await onglet('Documents').click();
   await button('Delete 1').click();
   await expect(main.getByRole('cell', { name: 'une', exact: true })).toHaveCount(0);
 
-  await button('Trash').click();
+  await onglet('Trash').click();
   await expect(main.locator('pre').filter({ hasText: '"une"' })).toBeVisible();
   await page.screenshot({ path: 'test-results/mongodb-corbeille.png', fullPage: true });
   await main.getByLabel('Select 1').check();
@@ -689,10 +696,10 @@ test('corbeille : activation, suppression, restauration et vidage', async ({ pag
   await expect(main.getByText('1 document restored.')).toBeVisible();
   expect(await db.collection('notes').countDocuments()).toBe(2);
 
-  await button('Documents').click();
+  await onglet('Documents').click();
   await button('Delete 1').click();
   await expect.poll(() => db.collection('notes').countDocuments()).toBe(1);
-  await button('Trash').click();
+  await onglet('Trash').click();
   await button('Empty trash').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.getByRole('button', { name: 'Empty trash' })).toBeDisabled();
