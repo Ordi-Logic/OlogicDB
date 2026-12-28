@@ -23,6 +23,7 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await page.getByLabel('Mot de passe').fill('mot-de-passe-long');
   await page.getByRole('button', { name: 'Installer' }).click();
 
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Connexions', exact: true }).click();
   await page.getByRole('button', { name: 'Nouvelle connexion' }).click();
   await page.getByLabel('Nom').fill('Boutique');
@@ -32,6 +33,7 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await expect(page.getByText(/Connexion réussie/)).toBeVisible();
   await page.getByRole('button', { name: 'Enregistrer' }).click();
 
+  await page.getByRole('button', { name: 'Explorateur', exact: true }).click();
   // La barre d'exploration est à gauche de la zone de travail.
   const aside = page.locator('aside');
   expect((await aside.boundingBox())!.x).toBeLessThan((await page.locator('main').boundingBox())!.x);
@@ -85,6 +87,7 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await page.screenshot({ path: 'test-results/donnees.png' });
 
   // Le filtre survit à un changement d'onglet.
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Journal' }).click();
   await expect(page.getByRole('cell', { name: 'Suppression' })).toBeVisible();
   await page.locator('.tabs').getByRole('button', { name: 'facture', exact: true }).click();
@@ -93,6 +96,7 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await page.getByRole('tab', { name: 'Structure', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'ix_facture_client', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'client (id)' })).toBeVisible();
+  await page.getByRole('button', { name: 'Explorateur', exact: true }).click();
   await aside.getByRole('button', { name: 'Déplier facture' }).click();
   await aside.getByRole('button', { name: /^Déplier Colonnes/ }).click();
   await expect(aside.getByRole('button', { name: 'montant' })).toBeVisible();
@@ -118,6 +122,7 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
 
   // Session supprimée côté serveur : retour à l'écran de connexion à la requête suivante.
   await page.context().clearCookies();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Users', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   expect(problems).toEqual([]);

@@ -21,6 +21,7 @@ test('réglage de LDAP et du SSO, puis connexion par chacun', async ({ page }) =
 
   await page.goto('/');
   await signIn('admin', 'mot-de-passe-long');
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Authentication', exact: true }).click();
 
   await page.getByLabel('Enable LDAP authentication').check();

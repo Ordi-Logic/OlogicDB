@@ -26,6 +26,7 @@ test('assistant IA : réglage, proposition dans l’éditeur, rien d’exécuté
   await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
   await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
 
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'AI assistant', exact: true }).click();
   await page.getByLabel('Enable the AI assistant').check();
   await page.getByLabel('Provider').selectOption('openai');
@@ -42,6 +43,7 @@ test('assistant IA : réglage, proposition dans l’éditeur, rien d’exécuté
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByRole('row', { name: /Boutique/ })).toBeVisible();
 
+  await page.getByRole('button', { name: 'Explorer', exact: true }).click();
   const aside = page.locator('aside');
   await aside.getByRole('button', { name: 'Boutique', exact: true }).click();
   await aside.getByRole('button', { name: 'Query main' }).click();
