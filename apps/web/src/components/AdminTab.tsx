@@ -1,15 +1,15 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ADMIN_SUPPORT, CAPABILITIES, type AdminKind, type AdminOp, type DbObject, type DbUser } from '@ologicdb/shared/model';
+import { ADMIN_SUPPORT, CAPABILITIES, type AdminKind, type AdminOp, type DbObject } from '@ologicdb/shared/model';
 import { api } from '../api';
 import { AdminDialog, type AdminRequest } from './AdminDialog';
+import { Accounts } from './sql/Accounts';
 import { params, type DatabaseTarget } from './Tree';
 import { ErrorMessage, Field } from './ui';
 
 export function AdminTab({ target, isAdmin, onChanged }: { target: DatabaseTarget; isAdmin: boolean; onChanged: (op: AdminOp) => void }) {
   const { t } = useTranslation();
-  const client = useQueryClient();
   const { connectionId, engine, database } = target;
   const { schemas: hasSchemas, documents } = CAPABILITIES[engine];
   const supports = (kind: AdminKind) => ADMIN_SUPPORT[engine].includes(kind);
@@ -30,12 +30,6 @@ export function AdminTab({ target, isAdmin, onChanged }: { target: DatabaseTarge
     queryFn: () => api<DbObject[]>(`${url}/objects?${params({ db: database })}`),
     enabled: documents,
   });
-  const users = useQuery({
-    queryKey: ['users', connectionId, database],
-    queryFn: () => api<DbUser[]>(`${url}/users?${params({ db: database })}`),
-    enabled: isAdmin && supports('createUser'),
-  });
-
   const open = (next: AdminRequest) => {
     setDone(false);
     setRequest(next);
@@ -80,35 +74,14 @@ export function AdminTab({ target, isAdmin, onChanged }: { target: DatabaseTarge
       {isAdmin && supports('createUser') && (
         <section>
           <h3>{t('admin.users')}</h3>
-          <p className="muted">{t('admin.usersHelp', { database })}</p>
-          <div className="actions">{action('createUser', t('admin.newUser'))}</div>
-          <ErrorMessage error={users.error} />
-          {users.data && (
-            <div className="scroll">
-              <table>
-                <thead><tr><th>{t('users.username')}</th><th>{t('admin.details')}</th><th /></tr></thead>
-                <tbody>
-                  {users.data.map((u) => {
-                    const account = { username: u.username, host: u.host };
-                    const label = u.host ? `${u.username}@${u.host}` : u.username;
-                    return (
-                      <tr key={label}>
-                        <td>{label}</td>
-                        <td>{u.details}</td>
-                        <td className="actions">
-                          {(['grant', 'revoke', 'setPassword', 'dropUser'] as const).map((kind) => (
-                            <button key={kind} className={kind === 'dropUser' ? 'danger' : undefined} aria-label={`${t(`admin.short.${kind}`)} ${label}`} onClick={() => open({ kind, ...account })}>
-                              {t(`admin.short.${kind}`)}
-                            </button>
-                          ))}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <Accounts
+            target={target}
+            onOpen={() => setDone(false)}
+            onDone={(op) => {
+              setDone(true);
+              onChanged(op);
+            }}
+          />
         </section>
       )}
 
@@ -120,7 +93,6 @@ export function AdminTab({ target, isAdmin, onChanged }: { target: DatabaseTarge
           onDone={(op) => {
             setRequest(null);
             setDone(true);
-            void client.invalidateQueries({ queryKey: ['users', connectionId] });
             onChanged(op);
           }}
         />

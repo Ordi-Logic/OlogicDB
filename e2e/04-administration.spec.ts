@@ -110,3 +110,67 @@ test('administration : table, colonnes, index, vue, import et journal', async ({
 
   expect(problems).toEqual([]);
 });
+
+test('serveur SQL : la connexion donne les bases, les informations, les sessions et les comptes', async ({ page }) => {
+  test.skip(!process.env.OLOGICDB_IT, 'demande les bases de test');
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  await page.goto('/');
+  await page.getByLabel(/^(Username|Identifiant)$/).fill('admin');
+  await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
+  await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
+  const headers = { 'x-ologicdb': '1' };
+  for (const [name, engine, port, username] of [['Serveur MSSQL', 'mssql', 51433, 'sa'], ['Serveur PG', 'postgres', 55432, 'postgres']] as const) {
+    const data = { name, engine, host: '127.0.0.1', port, username, password: 'Test_pass_123', tls: false };
+    expect((await page.request.post('/api/connections', { headers, data })).ok()).toBe(true);
+  }
+  await page.reload();
+
+  const aside = page.locator('aside');
+  const main = page.locator('main .page:visible');
+  const dialog = page.getByRole('dialog');
+  for (const [name, system, schema] of [['Serveur MSSQL', 'master', 'dbo'], ['Serveur PG', 'postgres', 'public']] as const) {
+    await aside.getByRole('button', { name, exact: true }).click();
+    await expect(main.getByRole('heading', { name })).toBeVisible();
+    await expect(main.getByRole('button', { name: system, exact: true })).toBeVisible();
+    await expect(main.getByRole('button', { name: `Drop the database ${system}` })).toHaveCount(0);
+    await page.screenshot({ path: `test-results/serveur-${system}.png` });
+
+    await main.getByRole('button', { name: 'New database' }).click();
+    await dialog.getByLabel('Database name').fill('ologic_e2e');
+    await dialog.getByRole('button', { name: 'Preview' }).click();
+    await dialog.getByRole('button', { name: 'Execute' }).click();
+    await expect(dialog).toBeHidden();
+
+    await main.getByRole('tab', { name: 'Information' }).click();
+    await expect(main.getByText('Up for')).toBeVisible();
+    await main.getByRole('tab', { name: 'Sessions' }).click();
+    await expect(main.getByText('No query is running.')).toBeVisible();
+    await main.getByRole('tab', { name: 'Accounts' }).click();
+    await expect(main.getByRole('cell', { name: name === 'Serveur PG' ? 'postgres' : 'sa', exact: true })).toBeVisible();
+    await main.getByRole('tab', { name: 'Databases' }).click();
+
+    // La page de la base, ouverte depuis l'arbre.
+    await aside.getByRole('button', { name: 'ologic_e2e', exact: true }).click();
+    await expect(main.getByRole('heading', { name: 'ologic_e2e' })).toBeVisible();
+    await main.getByRole('button', { name: 'New table' }).click();
+    await dialog.getByLabel('Table name').fill('article');
+    await dialog.getByRole('button', { name: 'Preview' }).click();
+    await expect(dialog.locator('pre')).toContainText(schema);
+    await dialog.getByRole('button', { name: 'Execute' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(main.getByRole('button', { name: 'article', exact: true })).toBeVisible();
+    await page.screenshot({ path: `test-results/base-${system}.png` });
+
+    // Supprimer la base ferme sa page.
+    await page.locator('.tabs').getByRole('button', { name, exact: true }).click();
+    await main.getByRole('button', { name: 'Drop the database ologic_e2e' }).click();
+    await dialog.getByLabel('To confirm, type: ologic_e2e').fill('ologic_e2e');
+    await dialog.getByRole('button', { name: 'Execute' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(main.getByRole('button', { name: 'ologic_e2e', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Close ologic_e2e', exact: true })).toHaveCount(0);
+  }
+  expect(problems).toEqual([]);
+});

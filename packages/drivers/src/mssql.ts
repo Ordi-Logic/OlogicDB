@@ -1,11 +1,11 @@
 import sql from 'mssql';
 import { sqlBuilder } from './builder';
-import { cancellable, collector, toTables } from './run';
+import { cancellable, collector, numberOrNull, sessionId, toTables } from './run';
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { sqlAdmin } from './adminSql';
 import { sqlData, sqlImport, type Dialect, type Exec, type Param, type Sql } from './sql';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { NotFoundError, TABLE_COUNT_MAX, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `[${id.replaceAll(']', ']]')}]`;
 const base = (type: string) => type.split('(')[0]!;
@@ -258,6 +258,88 @@ export function mssql(config: ConnectionConfig): Adapter {
         await pool.close().catch(() => {});
       }
     },
+
+    server: {
+      databases: () =>
+        run('', async (q) => {
+          const found = await q<{ n: string; system: number; size: string | null }>(
+            `select d.name as n, case when d.database_id <= 4 then 1 else 0 end as system,
+                    (select sum(cast(f.size as bigint)) * 8192 from sys.master_files f where f.database_id = d.database_id) as size
+               from sys.databases d where d.state = 0 order by 1`,
+          );
+          const result = [];
+          for (const [i, d] of found.entries()) {
+            // Une base à laquelle le compte n'a pas accès reste listée, sans nombre de tables.
+            const tables = i < TABLE_COUNT_MAX
+              ? await q<{ n: number }>(`select count(*) as n from ${quote(d.n)}.sys.tables`).then((r) => r[0]!.n, () => null)
+              : null;
+            result.push({ name: d.n, size: numberOrNull(d.size), tables, system: d.system === 1 });
+          }
+          return result;
+        }),
+
+      info: () =>
+        run('', async (q) => {
+          const [server] = await q<{ version: string; edition: string; host: string; max: number; state: number }>(
+            `select cast(serverproperty('ProductVersion') as nvarchar(64)) as version,
+                    cast(serverproperty('Edition') as nvarchar(128)) as edition,
+                    cast(serverproperty('MachineName') as nvarchar(128)) as host,
+                    @@max_connections as max, has_perms_by_name(null, null, 'VIEW SERVER STATE') as state`,
+          );
+          // Sans ce droit, les vues dynamiques ne montrent que la session courante.
+          const [state] = server!.state === 1
+            ? await q<{ uptime: number; connections: number }>(
+                `select datediff(second, sqlserver_start_time, sysdatetime()) as uptime,
+                        (select count(*) from sys.dm_exec_sessions where is_user_process = 1) as connections
+                   from sys.dm_os_sys_info`,
+              )
+            : [];
+          return {
+            version: server!.version, edition: server!.edition, host: server!.host,
+            uptime: state?.uptime ?? null, connections: state?.connections ?? null, maxConnections: server!.max,
+          };
+        }),
+
+      sessions: () =>
+        run('', async (q) =>
+          (await q<{ id: number; u: string; d: string | null; client: string | null; status: string; ms: number; query: string | null }>(
+            `select r.session_id as id, s.login_name as u, db_name(r.database_id) as d, s.host_name as client,
+                    r.status, r.total_elapsed_time as ms, t.text as query
+               from sys.dm_exec_requests r join sys.dm_exec_sessions s on s.session_id = r.session_id
+               outer apply sys.dm_exec_sql_text(r.sql_handle) t
+              where s.is_user_process = 1 and r.session_id <> @@spid order by r.total_elapsed_time desc`,
+          )).map((r) => ({
+            id: String(r.id), user: r.u, database: r.d ?? '', client: r.client ?? '',
+            status: r.status, seconds: Math.floor(r.ms / 1000), query: r.query ?? '',
+          })),
+        ),
+
+      async kill(id) {
+        const session = sessionId(id);
+        await run('', (q) => q(`kill ${session}`));
+      },
+    },
+
+    tableStats: (database) =>
+      run(database, async (q) => {
+        const pages = (indexes: string) =>
+          `(select sum(a.used_pages) * 8192 from sys.partitions p join sys.allocation_units a on a.container_id = p.partition_id
+             where p.object_id = o.object_id and p.index_id ${indexes})`;
+        const found = await q<{ s: string; n: string; view: number; r: string | null; size: string | null; ix: string | null }>(
+          `select schema_name(o.schema_id) as s, o.name as n, case when o.type = 'V' then 1 else 0 end as [view],
+                  (select sum(p.rows) from sys.partitions p where p.object_id = o.object_id and p.index_id in (0, 1)) as r,
+                  ${pages('in (0, 1)')} as size, ${pages('> 1')} as ix
+             from sys.objects o where o.type in ('U','V') order by 1, 2`,
+        );
+        return found.map((o) => ({
+          schema: o.s,
+          name: o.n,
+          kind: o.view === 1 ? 'view' as const : 'table' as const,
+          rows: o.view === 1 ? null : numberOrNull(o.r),
+          size: o.view === 1 ? null : numberOrNull(o.size),
+          indexSize: o.view === 1 ? null : Number(o.ix ?? 0),
+        }));
+      }),
 
     listColumns: (database) =>
       run(database, async (q) =>

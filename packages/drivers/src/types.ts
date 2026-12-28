@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import type { AdminOp, MongoAccount, MongoAccountOp, MongoTrash, MongoRestoreReport, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { AdminOp, MongoAccount, MongoAccountOp, MongoTrash, MongoRestoreReport, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, SqlDatabaseInfo, SqlServerInfo, SqlSession, SqlTableStats, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -188,8 +188,23 @@ export interface DocumentQuery {
   after?: string;
 }
 
+/** Serveur SQL dans son ensemble ; SQLite n'en a pas. */
+export interface ServerAccess {
+  databases(): Promise<SqlDatabaseInfo[]>;
+  info(): Promise<SqlServerInfo>;
+  /** Requêtes en cours, hors celle de cette lecture. */
+  sessions(): Promise<SqlSession[]>;
+  /** Interrompt la requête ; SQL Server ne sait que fermer la session. */
+  kill(id: string): Promise<void>;
+}
+/** Au-delà, les bases restantes d'un serveur sont listées sans nombre de tables. */
+export const TABLE_COUNT_MAX = 50;
+
 export interface Adapter extends DataAccess, QueryAccess, AdminAccess {
   documents?: DocumentAccess;
+  server?: ServerAccess;
+  /** Tables et vues d'une base SQL, avec leurs tailles. */
+  tableStats?(database: string): Promise<SqlTableStats[]>;
   /** Retourne la version du serveur. */
   test(): Promise<string>;
   listDatabases(): Promise<string[]>;

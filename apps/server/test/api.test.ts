@@ -283,6 +283,27 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect(log[0]).toMatchObject({ action: 'import', detail: 'json, 2' });
     });
 
+    it('décrit une base SQL, et réserve le serveur aux administrateurs', async () => {
+      const lite = await call('POST', '/api/connections', { name: 'Vue', engine: 'sqlite', file: 'shop.db', userIds: [] }, admin);
+      const url = `/api/connections/${lite.body.id}`;
+      const tables = await call('GET', `${url}/tables?db=main`, undefined, admin);
+      expect(tables.body).toContainEqual(expect.objectContaining({ name: 'product', kind: 'table', size: null }));
+      // SQLite n'a pas de serveur.
+      expect((await call('GET', `${url}/server/databases`, undefined, admin)).body.error).toBe('unsupported_operation');
+
+      const pg = { name: 'PG serveur', engine: 'postgres', host: '127.0.0.1', port: 1, username: 'u', password: 'p' };
+      const closed = await call('POST', '/api/connections', { ...pg, userIds: [] }, admin);
+      const session = reader;
+      const base = `/api/connections/${closed.body.id}`;
+      expect((await call('GET', `${base}/server/databases`, undefined, session)).status).toBe(404);
+      expect((await call('GET', `${base}/tables?db=x`, undefined, session)).status).toBe(404);
+      for (const route of ['info', 'sessions']) {
+        expect((await call('GET', `${base}/server/${route}`, undefined, session)).status).toBe(403);
+      }
+      expect((await call('POST', `${base}/server/kill`, { id: '5' }, session)).status).toBe(403);
+      expect((await call('POST', `${base}/server/kill`, { id: '5; drop' }, admin)).status).toBe(400);
+    });
+
     it('conserve la configuration après redémarrage', async () => {
       const reopened = await openStore(dataDir, readBootstrap(dataDir, vault)!);
       expect((await reopened.listUsers()).map((u) => u.username)).toEqual(['lea', 'root']);

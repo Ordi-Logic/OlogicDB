@@ -38,7 +38,10 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   const aside = page.locator('aside');
   expect((await aside.boundingBox())!.x).toBeLessThan((await page.locator('main').boundingBox())!.x);
 
+  // SQLite n'a pas de serveur : la connexion ouvre la page de sa base.
   await aside.getByRole('button', { name: 'Boutique', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'main' })).toBeVisible();
+  await expect(page.locator('main').getByRole('button', { name: 'facture', exact: true })).toBeVisible();
   await aside.getByRole('button', { name: 'main', exact: true }).click();
   await aside.getByRole('button', { name: 'facture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'facture' })).toBeVisible();
