@@ -3,6 +3,9 @@ import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicd
 import { sqlBuilder } from './builder';
 import { cancellable, collector, numberOrNull, sessionId, toTables } from './run';
 import { sqlAdmin } from './adminSql';
+import { explainable, postgresPlan } from './plan';
+import { postgresBackup } from './sqlBackup';
+import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
 import { NotFoundError, TABLE_COUNT_MAX, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
@@ -34,13 +37,16 @@ async function describeWith(exec: Exec, { schema = 'public', name }: ObjectRef):
     [schema, name],
   );
   if (!table) throw new NotFoundError(name);
-  const columns = await q<ColumnInfo>(
-    `select a.attname as name, format_type(a.atttypid, a.atttypmod) as type, not a.attnotnull as nullable,
+  const found = await q<ColumnInfo & { identity: boolean }>(
+    `select a.attidentity <> '' as identity, a.attname as name, format_type(a.atttypid, a.atttypmod) as type, not a.attnotnull as nullable,
             pg_get_expr(d.adbin, d.adrelid) as "default",
             exists(select 1 from pg_index i where i.indrelid = a.attrelid and i.indisprimary and a.attnum = any(i.indkey)) as "primaryKey"
        from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
       where a.attrelid = $1 and a.attnum > 0 and not a.attisdropped order by a.attnum`,
     [table.oid],
+  );
+  const columns = found.map(({ identity, ...c }): ColumnInfo =>
+    identity || c.default?.startsWith('nextval(') ? { ...c, autoIncrement: true } : c,
   );
   const indexes = await q<IndexInfo>(
     `select c.relname as name, i.indisunique as "unique", i.indisprimary as "primary",
@@ -48,12 +54,13 @@ async function describeWith(exec: Exec, { schema = 'public', name }: ObjectRef):
        from pg_index i join pg_class c on c.oid = i.indexrelid where i.indrelid = $1 order by 1`,
     [table.oid],
   );
-  const keys = await q<KeyInfo & { refTable: string | null; refColumns: string[] }>(
+  const keys = await q<KeyInfo & { refSchema: string | null; refTable: string | null; refColumns: string[] }>(
     `select con.conname as name,
             case con.contype when 'p' then 'primary' when 'f' then 'foreign' when 'u' then 'unique' else 'check' end as kind,
             array(select a.attname::text from unnest(con.conkey) with ordinality k(n, o)
                     join pg_attribute a on a.attrelid = con.conrelid and a.attnum = k.n order by k.o) as columns,
-            case when con.contype = 'f' then con.confrelid::regclass::text end as "refTable",
+            (select n.nspname from pg_class r join pg_namespace n on n.oid = r.relnamespace where r.oid = con.confrelid) as "refSchema",
+            (select r.relname from pg_class r where r.oid = con.confrelid) as "refTable",
             array(select a.attname::text from unnest(con.confkey) with ordinality k(n, o)
                     join pg_attribute a on a.attrelid = con.confrelid and a.attnum = k.n order by k.o) as "refColumns"
        from pg_constraint con where con.conrelid = $1 and con.contype in ('p','f','u','c') order by 1`,
@@ -62,7 +69,9 @@ async function describeWith(exec: Exec, { schema = 'public', name }: ObjectRef):
   return {
     columns,
     indexes,
-    keys: keys.map(({ refTable, refColumns, ...k }) => (refTable ? { ...k, refTable, refColumns } : k)),
+    keys: keys.map(({ refSchema, refTable, refColumns, ...k }) =>
+      refTable ? { ...k, ...(refSchema && refSchema !== schema ? { refSchema } : {}), refTable, refColumns } : k,
+    ),
   };
 }
 
@@ -177,6 +186,29 @@ export function postgres(config: ConnectionConfig): Adapter {
       }
     },
 
+    backup: postgresBackup(config, () =>
+      run('', async (q) => Math.floor(Number((await q<{ v: string }>("select current_setting('server_version_num') v"))[0]!.v) / 10_000)),
+    ),
+
+    async explain(database, text, signal) {
+      const statement = explainable(text);
+      const client = await connect(database);
+      try {
+        const [backend] = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows;
+        const cancel = async () => {
+          const other = await connect(database);
+          await other.query('select pg_cancel_backend($1)', [backend!.pid]).finally(() => other.end());
+        };
+        // Protocole étendu : le serveur refuse alors plusieurs instructions.
+        const query = { text: `explain (format json) ${statement}`, queryMode: 'extended' } as pg.QueryConfig;
+        const { rows } = await cancellable(signal, cancel, () => client.query<{ 'QUERY PLAN': { Plan: Record<string, unknown> }[] }>(query));
+        const plans = rows[0]!['QUERY PLAN'];
+        return { nodes: plans.map((p) => postgresPlan(p.Plan)), raw: JSON.stringify(plans, null, 2) };
+      } finally {
+        await client.end().catch(() => {});
+      }
+    },
+
     server: {
       async databases() {
         const found = await run('', (q) =>
@@ -234,6 +266,17 @@ export function postgres(config: ConnectionConfig): Adapter {
         await run('', (q) => q('select pg_cancel_backend($1)', [pid]));
       },
     },
+
+    schema: (database) =>
+      session(database, false, async (exec) => {
+        const { rows } = await exec(
+          `select s.nspname as s, c.relname as n, (c.relkind in ('v','m'))::int as view
+             from pg_class c join pg_namespace s on s.oid = c.relnamespace
+            where c.relkind in ('r','p','v','m','f') and not c.relispartition
+              and s.nspname !~ '^pg_' and s.nspname <> 'information_schema' order by 1, 2`,
+        );
+        return readSchema(rows as unknown as CatalogObject[], (ref) => describeWith(exec, { database, ...ref }));
+      }),
 
     tableStats: (database) =>
       run(database, async (q) =>

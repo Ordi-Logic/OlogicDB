@@ -17,6 +17,8 @@ type Id = { Params: { id: string } };
 export interface Connections {
   authorized(req: FastifyRequest<Id>, user: StoredUser): Promise<StoredConnection>;
   open(connection: StoredConnection, options?: OpenOptions): Adapter;
+  /** Comme `authorized`, pour une connexion désignée ailleurs que dans le chemin. */
+  connection(id: string, user: StoredUser): Promise<StoredConnection>;
 }
 
 const ref = ({ db, schema, name }: { db: string; schema?: string; name: string }): ObjectRef => ({ database: db, schema, name });

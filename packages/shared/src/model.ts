@@ -57,6 +57,10 @@ export interface ColumnInfo {
   nullable: boolean;
   default: string | null;
   primaryKey: boolean;
+  /** Rempli par le moteur : identité, `auto_increment` ou séquence. */
+  autoIncrement?: boolean;
+  /** Valeur par défaut écrite en SQL, quand `default` ne l'est pas. */
+  defaultSql?: string;
 }
 export interface IndexInfo {
   name: string;
@@ -68,6 +72,8 @@ export interface KeyInfo {
   name: string;
   kind: 'primary' | 'foreign' | 'unique' | 'check';
   columns: string[];
+  /** Présent seulement si la table visée est dans un autre schéma (MySQL : une autre base). */
+  refSchema?: string;
   refTable?: string;
   refColumns?: string[];
 }
@@ -77,6 +83,24 @@ export interface ObjectDescription {
   keys: KeyInfo[];
   /** Colonnes déduites d'un échantillon de documents (MongoDB). */
   sampled?: number;
+}
+
+/** Au-delà, les tables restantes sont absentes du diagramme et de la comparaison. */
+export const SCHEMA_MAX_TABLES = 300;
+export interface SchemaTable {
+  schema?: string;
+  name: string;
+  columns: ColumnInfo[];
+  indexes: IndexInfo[];
+  keys: KeyInfo[];
+  /** Le catalogue n'a pas pu être lu (module de table virtuelle absent…). */
+  unreadable?: boolean;
+}
+/** Structure d'une base SQL entière. */
+export interface DatabaseSchema {
+  tables: SchemaTable[];
+  views: { schema?: string; name: string }[];
+  truncated: boolean;
 }
 
 export const FILTER_OPS = ['eq', 'neq', 'lt', 'lte', 'gt', 'gte', 'contains', 'startsWith', 'isNull', 'notNull'] as const;
@@ -375,4 +399,29 @@ export interface AiSuggestion {
   query: string;
   explanation: string;
   partial: boolean;
+}
+
+export * from './schemaDiff';
+
+/** Étape d'un plan d'exécution SQL estimé. */
+export interface PlanNode {
+  operation: string;
+  table?: string;
+  index?: string;
+  /** Estimations du moteur, quand il en donne. */
+  rows?: number;
+  cost?: number;
+  /** Toute la table, ou tout un index, est parcouru. */
+  fullScan: boolean;
+  children: PlanNode[];
+}
+export interface SqlPlan {
+  nodes: PlanNode[];
+  /** Plan tel que le moteur le donne. */
+  raw: string;
+}
+
+/** `file` : fichier à télécharger ; `server` : sur le disque du serveur SQL ; null : outils absents. */
+export interface BackupSupport {
+  mode: 'file' | 'server' | null;
 }

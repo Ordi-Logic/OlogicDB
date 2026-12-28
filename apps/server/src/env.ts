@@ -14,6 +14,8 @@ export interface Env {
   webDir: string;
   /** Dossier de mongodump et mongorestore ; sinon, ceux du PATH. */
   mongoTools?: string;
+  /** Dossier de pg_dump, mariadb-dump et des clients ; sinon, ceux du PATH. */
+  sqlTools?: string;
 }
 
 export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
@@ -28,5 +30,6 @@ export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
     trustProxy: vars.OLOGICDB_TRUST_PROXY === '1',
     webDir: path.join(ROOT, 'apps/web/dist'),
     mongoTools: vars.OLOGICDB_MONGO_TOOLS || undefined,
+    sqlTools: vars.OLOGICDB_SQL_TOOLS || undefined,
   };
 }

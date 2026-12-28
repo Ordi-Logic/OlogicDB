@@ -39,7 +39,7 @@ docker compose exec -u root ologicdb chown node:node /data/sqlite/ventes.db
 
 ## Sans Docker
 
-Il faut Node.js 22 ou plus récent. Pour sauvegarder et restaurer des bases MongoDB depuis OlogicDB, installez en plus les [MongoDB Database Tools](https://www.mongodb.com/docs/database-tools/) (`mongodump`, `mongorestore`) ; l'image Docker les contient déjà.
+Il faut Node.js 22 ou plus récent. Pour sauvegarder et restaurer des bases MongoDB depuis OlogicDB, installez en plus les [MongoDB Database Tools](https://www.mongodb.com/docs/database-tools/) (`mongodump`, `mongorestore`) ; l'image Docker les contient déjà. De même, pour PostgreSQL, installez `pg_dump` et `pg_restore` de la **même version majeure que le serveur**, et pour MySQL ou MariaDB le client MariaDB (`mariadb`, `mariadb-dump`) ou MySQL (`mysql`, `mysqldump`).
 
 ```bash
 npm ci
@@ -256,6 +256,7 @@ Ils sont facultatifs et se définissent avant le lancement.
 | `OLOGICDB_SQLITE_DIRS` | `<data>/sqlite` et votre dossier personnel | dossiers SQLite autorisés, qui **remplacent** ce défaut ; séparés par `:` (`;` sous Windows) |
 | `NODE_EXTRA_CA_CERTS` | aucun | autorité de certification privée (LDAPS, SSO) |
 | `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore`, non fournis avec l'application |
+| `OLOGICDB_SQL_TOOLS` | PATH | dossier de `pg_dump`, `pg_restore` et des clients MariaDB ou MySQL, non fournis avec l'application |
 
 Pour le SSO, déclarez l'URL de retour `http://127.0.0.1:3301/api/auth/oidc/callback` chez le fournisseur ; elle ne fonctionne que si le port 3301 est libre. Le SSO n'a pas été essayé dans l'application de bureau. Si la page du fournisseur reste affichée, **Affichage › Revenir à l'application** (`Ctrl+Maj+H`, `Cmd+Maj+H` sur macOS).
 
@@ -289,6 +290,7 @@ Mise à jour : sauvegardez, récupérez la nouvelle version, puis `docker compos
 | `OLOGICDB_SECURE_COOKIE` | désactivé | `1` : cookie réservé à HTTPS |
 | `OLOGICDB_TRUST_PROXY` | désactivé | `1` : faire confiance aux en-têtes du proxy |
 | `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore` |
+| `OLOGICDB_SQL_TOOLS` | PATH | dossier de `pg_dump`, `pg_restore` et des clients MariaDB ou MySQL |
 | `OLOGICDB_SETUP_TOKEN` | aléatoire | jeton d'installation imposé |
 | `NODE_EXTRA_CA_CERTS` | aucun | autorité de certification privée (LDAPS, SSO) |
 

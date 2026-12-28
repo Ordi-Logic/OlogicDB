@@ -8,7 +8,15 @@ RUN npm ci --ignore-scripts && npm run build && npm prune --omit=dev --ignore-sc
 FROM mongo:7 AS mongo
 
 FROM node:22-slim
-RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 ca-certificates && rm -rf /var/lib/apt/lists/*
+# Clients PostgreSQL de chaque version majeure (OlogicDB prend celle du serveur), depuis le dépôt du
+# projet PostgreSQL, et client MariaDB pour MariaDB et MySQL : ils servent aux sauvegardes.
+RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-2 ca-certificates curl \
+ && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/keyrings/pgdg.asc \
+ && . /etc/os-release \
+ && echo "deb [signed-by=/usr/share/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+ && apt-get update && apt-get install -y --no-install-recommends \
+      postgresql-client-14 postgresql-client-15 postgresql-client-16 postgresql-client-17 postgresql-client-18 mariadb-client \
+ && apt-get purge -y --auto-remove curl && rm -rf /var/lib/apt/lists/*
 COPY --from=mongo /usr/bin/mongodump /usr/bin/mongorestore /usr/local/bin/
 WORKDIR /app
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3300 OLOGICDB_DATA_DIR=/data

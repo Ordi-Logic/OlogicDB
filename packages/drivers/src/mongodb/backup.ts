@@ -1,12 +1,12 @@
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
 import { BSON } from 'mongodb';
+import { exit, journal, toolOutput } from '../process';
 import { DataError, type ConnectionConfig, type DocumentAccess } from '../types';
 import { target, type Run } from './client';
 
@@ -62,27 +62,6 @@ async function configured(config: ConnectionConfig) {
   };
 }
 
-/** Fin du journal d'un outil, sans identifiants. */
-function journal(child: ChildProcess) {
-  let text = '';
-  child.stderr!.setEncoding('utf8').on('data', (chunk: string) => {
-    text = (text + chunk).slice(-8000);
-  });
-  return {
-    text: () => text.replace(/(mongodb(?:\+srv)?:\/\/)\S*@/gi, '$1***@'),
-    error() {
-      const lines = this.text().trim().split('\n');
-      return (lines.findLast((l) => /fail|error/i.test(l)) ?? lines.at(-1) ?? '').replace(/^\S+\t/, '');
-    },
-  };
-}
-
-const exit = (child: ChildProcess) =>
-  new Promise<number>((resolve, reject) => {
-    child.once('error', reject);
-    child.once('close', (code) => resolve(code ?? 1));
-  });
-
 /** Collections annoncées en tête d'archive, avant tout document. */
 export async function readPrelude(file: string): Promise<{ gzip: boolean; collections: { db: string; name: string }[] }> {
   const handle = await open(file);
@@ -135,37 +114,7 @@ export function mongoBackup(run: Run, config: ConnectionConfig): Backup {
     async dump(database, { gzip, tools }) {
       const { args, dispose } = await configured(config);
       const child = spawn(binary(tools, 'mongodump'), [...args, `--db=${database}`, '--archive', ...(gzip ? ['--gzip'] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
-      const log = journal(child);
-      const done = exit(child);
-      done.catch(() => {});
-      const output = child.stdout![Symbol.asyncIterator]() as AsyncIterator<Buffer>;
-      const stop = async () => {
-        child.kill();
-        await dispose();
-      };
-      // Un échec immédiat (droits, serveur injoignable) doit donner une erreur, pas un fichier vide.
-      let first: IteratorResult<Buffer>;
-      try {
-        first = await output.next();
-        if (first.done && (await done) !== 0) throw new DataError('tool_failed', log.error());
-      } catch (err) {
-        await stop();
-        throw err;
-      }
-      // Il a été lu : inutile de le garder le temps du téléchargement.
-      await dispose();
-      async function* body() {
-        try {
-          for (let next = first; !next.done; next = await output.next()) yield next.value;
-          // Interrompue en cours de route, l'archive ne doit pas passer pour complète.
-          if ((await done) !== 0) throw new DataError('tool_failed', log.error());
-        } finally {
-          await stop();
-        }
-      }
-      const stream = Readable.from(body());
-      stream.once('close', () => void stop());
-      return stream;
+      return toolOutput(child, dispose);
     },
 
     async restore(database, file, { replace, tools }) {

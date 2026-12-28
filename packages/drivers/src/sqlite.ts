@@ -4,6 +4,9 @@ import { queryTimeout, toTables } from './run';
 import { runSqlite } from './sqliteRun';
 import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { sqlAdmin } from './adminSql';
+import { explainable, sqlitePlan } from './plan';
+import { sqliteBackup } from './sqlBackup';
+import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
 import { DataError, NotFoundError, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
 
@@ -36,6 +39,8 @@ async function describeWith(exec: Exec, { name }: ObjectRef): Promise<ObjectDesc
   if (!raw.length) throw new NotFoundError(name);
   const columns: ColumnInfo[] = raw.map((c) => ({
     name: c.name, type: c.type, nullable: !c.notnull, default: c.dflt_value, primaryKey: c.pk > 0,
+    // Le catalogue retire les parenthèses d'une expression, que SQLite exige à la création.
+    ...(c.dflt_value && !/^('.*'|[+-]?[\d.]+|null|true|false|current_\w+)$/is.test(c.dflt_value) ? { defaultSql: `(${c.dflt_value})` } : {}),
   }));
 
   const list = await q<{ name: string; unique: number; origin: string }>('select * from pragma_index_list(?)', [name]);
@@ -108,6 +113,24 @@ export function sqlite(config: ConnectionConfig): Adapter {
 
     runQuery: (_database, text, { maxRows, signal }) =>
       runSqlite({ file: config.file, readonly: !!config.readOnly, sql: text, maxRows }, queryTimeout(config), signal),
+
+    schema: (database) =>
+      session('main', false, async (exec) => {
+        const { rows } = await exec(
+          "select name as n, type = 'view' as view from sqlite_schema where type in ('table','view') and name not like 'sqlite\\_%' escape '\\' order by 1",
+        );
+        return readSchema(rows as unknown as CatalogObject[], (ref) => describeWith(exec, { database, ...ref }));
+      }),
+
+    backup: sqliteBackup(config),
+
+    async explain(_database, text, signal) {
+      const statement = `explain query plan ${explainable(text)}`;
+      // Ouvert sans droit d'écriture ; `prepare` refuse plusieurs instructions.
+      const [set] = await runSqlite({ file: config.file, readonly: true, sql: statement, maxRows: 1000 }, queryTimeout(config), signal);
+      const rows = set!.rows as unknown[][];
+      return { nodes: sqlitePlan(rows), raw: rows.map((r) => r.join('|')).join('\n') };
+    },
 
     // Les tailles par table demandent une extension absente : seules les lignes sont comptées.
     tableStats: () =>

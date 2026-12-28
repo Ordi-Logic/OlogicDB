@@ -107,7 +107,7 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
               k.name,
               t(`keyKinds.${k.kind}`),
               k.columns.join(', '),
-              k.refTable ? `${k.refTable} (${k.refColumns?.join(', ')})` : '',
+              k.refTable ? `${[k.refSchema, k.refTable].filter(Boolean).join('.')} (${k.refColumns?.join(', ')})` : '',
             ])}
           />
         </>

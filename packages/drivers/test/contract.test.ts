@@ -124,6 +124,17 @@ describe.each(targets)('adaptateur $engine', ({ engine, config, database, schema
     expect(d.keys.some((k) => k.kind === 'primary')).toBe(true);
   });
 
+  it.runIf(enabled)('lit la structure de toute la base', async () => {
+    const found = await adapter.schema!(database);
+    const at = schema ? { schema } : {};
+    expect(found.truncated).toBe(false);
+    expect(found.tables.map((x) => x.name)).toEqual(['customer', 'invoice']);
+    expect(found.views).toEqual([{ ...at, name: 'v_invoice' }]);
+    const fk = found.tables[1]!.keys.find((k) => k.kind === 'foreign')!;
+    expect(fk).toMatchObject({ refTable: 'customer', columns: ['customer_id'], refColumns: ['id'] });
+    expect(fk.refSchema).toBeUndefined();
+  });
+
   it.runIf(enabled)('signale un objet inconnu', async () => {
     await expect(adapter.describe({ database, schema, name: 'absent' })).rejects.toBeInstanceOf(NotFoundError);
   });

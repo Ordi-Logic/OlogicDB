@@ -5,6 +5,7 @@ import { QUERY_LIMITS, type ResultSet, type SavedQuery, type TableColumns } from
 import { api } from '../api';
 import { Assistant } from './Assistant';
 import { Modal } from './Modal';
+import { PlanDialog } from './sql/PlanDialog';
 import { ResultGrid } from './ResultGrid';
 import type { DatabaseTarget } from './Tree';
 import { ErrorMessage, Field } from './ui';
@@ -21,6 +22,8 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
   const [text, setText] = useState(start);
   /** Nom en cours de saisie ; null : boîte fermée. (`window.prompt` n'existe pas sous Electron.) */
   const [naming, setNaming] = useState<string | null>(null);
+  /** Instruction dont le plan est affiché. */
+  const [explaining, setExplaining] = useState<string | null>(null);
   const [limit, setLimit] = useState<number>(QUERY_LIMITS[1]);
   const editor = useRef<{ text: () => string; setValue: (v: string) => void } | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -88,6 +91,9 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
       <div className="actions">
         <button className="primary" onClick={() => execute()} disabled={run.isPending} title="Ctrl+Enter">{t('query.run')}</button>
         {run.isPending && <button onClick={() => abort.current?.abort()}>{t('query.cancel')}</button>}
+        {!mongo && (
+          <button disabled={!text.trim()} onClick={() => setExplaining(editor.current?.text() ?? text)}>{t('plan.explain')}</button>
+        )}
         <button
           disabled={!text.trim()}
           onClick={() => setNaming('')}
@@ -112,6 +118,7 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
           }}
         />
       )}
+      {explaining !== null && <PlanDialog url={url} database={target.database} text={explaining} onClose={() => setExplaining(null)} />}
       {naming !== null && (
         <Modal
           title={t('common.save')}

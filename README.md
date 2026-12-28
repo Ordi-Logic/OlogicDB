@@ -14,6 +14,8 @@ Disponible :
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
 - éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
 - constructeur visuel : jointures, filtres, tri, agrégats ;
+- diagramme des relations d'une base SQL, comparaison des structures de deux bases, plan d'exécution estimé ;
+- sauvegarde et restauration des bases SQL et MongoDB ;
 - administration : bases, tables et collections, colonnes, index, vues, comptes des bases, import CSV et JSON ;
 - journal des écritures, exportations, imports, changements de structure, requêtes saisies, connexions et changements de configuration (administrateurs) ;
 - assistant IA facultatif, qui propose une requête à partir d'une question ;
@@ -66,6 +68,27 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **MySQL 8 sans TLS** : la première authentification d'un compte `caching_sha2_password` est refusée par le pilote. Activez TLS sur la connexion, notamment pour un compte en lecture seule fraîchement créé.
 - **Droits** : les niveaux « lecture », « lecture et écriture » et « tous les droits » portent sur la base affichée. Sous PostgreSQL ils couvrent les schémas existants et les tables que créera ensuite le compte de la connexion.
 - Les clés étrangères et les schémas se gèrent dans l'éditeur de requêtes.
+
+## Bases SQL
+
+- **Diagramme** (page d'une base, ou menu 🛠) : tables, colonnes et flèches des clés étrangères ; clé primaire en gras, clés étrangères en couleur. Déplacement à la souris, zoom à la molette, clic sur une table pour l'ouvrir, export en SVG. 300 tables au plus ; les vues et les références vers une autre base ne sont pas dessinées.
+- **Comparaison** (mêmes accès) : deux bases du même moteur (MySQL et MariaDB comparables entre eux), sur une ou deux connexions. Tables, colonnes (type, nullité, valeur par défaut), index, clés et présence des vues ; index et clés sont comparés par colonnes, pas par nom. Le script proposé crée ce qui manque à la cible, **rien n'est exécuté** : relisez-le dans l'éditeur. Les éléments en trop ou différents n'y figurent qu'en commentaire. MySQL, MariaDB et SQLite n'exécutent qu'une instruction à la fois (sélectionnez-la puis Ctrl+Entrée). Non comparés : contraintes `check`, définitions des vues, déclencheurs, procédures, classements, ordre et condition des index.
+- **Plan d'exécution** (bouton **Plan** de l'éditeur, mêmes droits que la saisie) : plan **estimé** d'une instruction `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` ou `REPLACE`, sélectionnée ou seule dans l'éditeur ; les parcours complets sont signalés. La requête n'est pas exécutée (le moteur peut toutefois évaluer des expressions constantes pour planifier). SQL Server demande le droit `SHOWPLAN`.
+
+## Sauvegarde et restauration SQL
+
+Sur la page d'une base. La sauvegarde en fichier est ouverte à tous ceux qui ont la connexion ; la restauration est réservée aux administrateurs. Elle est refusée si la base contient des tables, sauf avec « remplacer » (nom à retaper). Les bases système sont exclues. Les deux opérations sont inscrites au journal.
+
+| Moteur | Fichier | Restauration |
+|---|---|---|
+| PostgreSQL | `pg_dump`, format « custom » (`.dump`) | dans une base existante, tout ou rien ; « remplacer » ne supprime que les objets présents dans la sauvegarde ; propriétaires et droits non repris |
+| MySQL, MariaDB | SQL (`.sql`), routines et déclencheurs compris, **pas les événements** | dans une base existante ; arrêt à la première erreur sans retour arrière |
+| SQLite | copie de la base (`.db`) | le fichier de la connexion est entièrement remplacé |
+| SQL Server | `.bak` **sur le disque du serveur SQL**, jamais téléchargé ; administrateurs seulement | crée la base si besoin ; « remplacer » ferme ses sessions |
+
+- **Outils** : l'image Docker contient les clients PostgreSQL 14 à 18 et le client MariaDB (aussi utilisé pour MySQL). Ailleurs, installez-les sur le serveur OlogicDB (PATH, ou dossier `OLOGICDB_SQL_TOOLS`), sans quoi les boutons sont absents. Pour PostgreSQL, prenez la **même version majeure que le serveur** : un `pg_restore` 17 ou plus récent échoue sur un serveur 16 ou plus ancien. SQLite et SQL Server n'ont besoin d'aucun outil.
+- Un fichier restauré contient des instructions exécutées avec les droits du compte de la connexion : ne restaurez que des sauvegardes dont vous connaissez l'origine.
+- Une restauration est interrompue au bout de 30 minutes.
 
 ## MongoDB
 

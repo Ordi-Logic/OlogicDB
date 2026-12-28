@@ -65,6 +65,17 @@ export function queryRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     }
   });
 
+  // Plan estimé : la requête n'est pas exécutée, mais elle atteint la base comme une saisie.
+  app.post<Id>(`${BASE}/explain`, async (req, reply) => {
+    const { user, connection } = await author(req);
+    const { db, text } = querySchema.parse(req.body);
+    const adapter = open(connection, { timeoutMs: TIMEOUT_MS, readOnly: user.role === 'reader' });
+    if (!adapter.explain) throw new HttpError(400, 'unsupported_operation');
+    await ctx.repo().addAudit({ at: Date.now(), username: user.username, action: 'query', connection: connection.name, target: db, detail: `explain: ${text}`.slice(0, 500) });
+    const signal = abortSignal(reply);
+    return remote(() => adapter.explain!(db, text, signal));
+  });
+
   // Le constructeur ne produit que des lectures : ouvert aussi aux lecteurs.
   app.post<Id>(`${BASE}/build`, async (req, reply) => {
     const { user, connection } = await access(req);

@@ -5,6 +5,7 @@ import { CAPABILITIES, type AdminKind, type AdminOp, type SqlTableStats } from '
 import { api } from '../../api';
 import { AdminDialog } from '../AdminDialog';
 import { bytes } from '../mongo/format';
+import { BackupPanel } from './BackupPanel';
 import { params, type DatabaseTarget, type ObjectTarget, type Tool } from '../Tree';
 import { ErrorMessage, Field } from '../ui';
 
@@ -13,6 +14,7 @@ interface Props {
   /** Outils que l'utilisateur peut ouvrir sur cette base. */
   tools: Tool[];
   canWrite: boolean;
+  isAdmin: boolean;
   onTool: (tool: Tool) => void;
   onOpen: (o: ObjectTarget) => void;
   onChanged: (op: AdminOp) => void;
@@ -20,7 +22,7 @@ interface Props {
 
 const size = (value: number | null) => (value === null ? '—' : bytes(value));
 
-export function DatabasePage({ target, tools, canWrite, onTool, onOpen, onChanged }: Props) {
+export function DatabasePage({ target, tools, canWrite, isAdmin, onTool, onOpen, onChanged }: Props) {
   const { t } = useTranslation();
   const { connectionId, database, engine } = target;
   const hasSchemas = CAPABILITIES[engine].schemas;
@@ -55,6 +57,7 @@ export function DatabasePage({ target, tools, canWrite, onTool, onOpen, onChange
         )}
         {tools.map((tool) => <button key={tool} onClick={() => onTool(tool)}>{t(`tools.${tool}`)}</button>)}
       </div>
+      <BackupPanel target={target} isAdmin={isAdmin} />
       {hasSchemas && (
         <Field label={t('admin.schema')}>
           <select value={filter} onChange={(e) => setFilter(e.target.value)}>

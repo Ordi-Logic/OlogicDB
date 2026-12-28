@@ -130,13 +130,18 @@ interface TreeProps {
   /** L'utilisateur peut modifier la structure. */
   canWrite: boolean;
 }
-export type Tool = 'query' | 'builder' | 'admin';
+export type Tool = 'query' | 'builder' | 'diagram' | 'compare' | 'admin';
+
+/** Outils proposés sur une base ; le diagramme et la comparaison ne concernent que les bases SQL. */
+export const tools = (engine: Engine, canQuery: boolean, canWrite: boolean): Tool[] =>
+  (['query', 'builder', 'diagram', 'compare', 'admin'] as const).filter((tool) =>
+    tool === 'query' ? canQuery : tool === 'admin' ? canWrite : tool === 'builder' || !CAPABILITIES[engine].documents,
+  );
 
 export function Tree({ connections, userId, active, onOpen, onTool, onPage, canWrite }: TreeProps) {
   const { t } = useTranslation();
   const [opened, setOpened] = useStored<Record<string, boolean>>(`tree:${userId}`, {});
-  const toolsFor = (c: ConnectionSummary) =>
-    (['query', 'builder', 'admin'] as const).filter((tool) => (tool === 'query' ? c.canQuery : tool === 'builder' || canWrite));
+  const toolsFor = (c: ConnectionSummary) => tools(c.engine, c.canQuery, canWrite);
 
   function objects(c: ConnectionSummary, database: string, schema?: string) {
     return (

@@ -5,7 +5,7 @@ const STATUS: Record<DataErrorCode, number> = {
   row_not_found: 409, conflict: 409, not_editable: 400, invalid_column: 400, invalid_document: 400,
   invalid_query: 400, forbidden_statement: 403, cancelled: 400,
   unsupported_operation: 400, invalid_import: 400,
-  restore_conflict: 409, invalid_archive: 400, tool_failed: 422,
+  not_explainable: 400, restore_conflict: 409, backup_exists: 409, invalid_archive: 400, tool_failed: 422,
 };
 
 /** URI affichable : mot de passe et options secrètes remplacés. */

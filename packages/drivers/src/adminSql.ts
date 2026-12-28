@@ -22,7 +22,7 @@ export interface AdminRunner {
   run(database: string, statements: string[], atomic: boolean): Promise<void>;
 }
 
-const quoting = {
+export const quoting = {
   postgres: (id: string) => `"${id.replaceAll('"', '""')}"`,
   sqlite: (id: string) => `"${id.replaceAll('"', '""')}"`,
   mysql: (id: string) => `\`${id.replaceAll('`', '``')}\``,
