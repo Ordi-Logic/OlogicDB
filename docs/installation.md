@@ -2,6 +2,8 @@
 
 Ce guide s'adresse à la personne qui installe et exploite OlogicDB.
 
+OlogicDB s'installe de deux façons : en **serveur**, pour une équipe qui l'utilise depuis son navigateur (Docker ou service système), ou en **[application de bureau](#application-de-bureau)**, pour une personne sur son poste.
+
 - [Avec Docker](#avec-docker)
 - [Sans Docker](#sans-docker)
 - [Premier démarrage](#premier-démarrage)
@@ -9,6 +11,8 @@ Ce guide s'adresse à la personne qui installe et exploite OlogicDB.
 - [Authentification LDAP et Active Directory](#authentification-ldap-et-active-directory)
 - [Authentification SSO (OpenID Connect)](#authentification-sso-openid-connect)
 - [Rôles des comptes LDAP et SSO](#rôles-des-comptes-ldap-et-sso)
+- [Assistant IA](#assistant-ia-facultatif)
+- [Application de bureau](#application-de-bureau)
 - [Sauvegarde, restauration, mise à jour](#sauvegarde-restauration-mise-à-jour)
 - [Variables d'environnement](#variables-denvironnement)
 - [Dépannage](#dépannage)
@@ -186,6 +190,73 @@ Un groupe se désigne par son nom (`dba`) ou son DN complet.
 3. Onglet **Connexions** : cochez « Proposer l'assistant IA sur cette connexion » pour chaque connexion concernée.
 
 Le serveur OlogicDB doit pouvoir joindre le fournisseur (pour Claude : `https://api.anthropic.com`). Seuls la question et le schéma (noms et types) sont envoyés ; vérifiez que cela convient à vos règles de confidentialité. Chaque adresse est limitée à 20 demandes par minute.
+
+## Application de bureau
+
+L'application de bureau contient son propre serveur : ni Docker, ni service, ni Node ne sont nécessaires sur le poste qui l'utilise. Elle n'est accessible que depuis ce poste et demande toujours un identifiant. Sa configuration est distincte de celle d'un serveur OlogicDB.
+
+### Construire les paquets
+
+Les paquets se construisent depuis le code source, avec Node 22 ou plus récent, **sur le système visé** :
+
+```bash
+npm ci
+npm run desktop:dist
+```
+
+Le résultat est dans `apps/desktop/dist/release`. La première construction télécharge Electron (connexion à Internet nécessaire).
+
+| Système | Fichier | État |
+|---|---|---|
+| Linux x64 | `OlogicDB-<version>-x86_64.AppImage` | testé |
+| Windows x64 | `…-windows-x64.exe` (installateur) et `…-windows-x64.zip` | **non essayé** |
+| macOS | `.dmg` | **non essayé** |
+
+Les paquets ne sont pas signés : Windows et macOS affichent un avertissement, ou bloquent l'ouverture tant que vous ne l'avez pas autorisée.
+
+### Installer et lancer
+
+- **Linux** : rendez le fichier exécutable, puis lancez-le.
+
+  ```bash
+  chmod +x OlogicDB-*.AppImage
+  ./OlogicDB-*.AppImage
+  ```
+
+  Il faut un environnement graphique avec GTK 3. Si le message parle de FUSE, installez la bibliothèque `libfuse2` de votre distribution, ou ajoutez l'option `--appimage-extract-and-run`.
+- **Windows** : exécutez l'installateur, ou décompressez l'archive et lancez `ologicdb.exe`.
+- **macOS** : ouvrez le `.dmg` et glissez OlogicDB dans Applications.
+
+Pour l'essayer depuis les sources sans créer de paquet : `npm ci && npm run desktop`.
+
+### Premier démarrage
+
+Créez le compte administrateur et choisissez le stockage de la configuration (SQLite ou MongoDB). Aucun jeton d'installation n'est demandé. Ajoutez ensuite vos connexions, comme avec le serveur.
+
+Pour SQLite, vous pouvez ouvrir les fichiers de votre dossier personnel en saisissant leur chemin complet.
+
+### Données et sauvegarde
+
+| Système | Données | Journal du serveur |
+|---|---|---|
+| Linux | `~/.config/OlogicDB/data` | `~/.config/OlogicDB/logs/server.log` |
+| Windows | `%APPDATA%\OlogicDB\data` | `%APPDATA%\OlogicDB\logs\server.log` |
+| macOS | `~/Library/Application Support/OlogicDB/data` | `~/Library/Logs/OlogicDB/server.log` |
+
+Le dossier `data` contient la clé maître (`secret.key`) dans un simple fichier : protégez votre session et vos sauvegardes. Pour sauvegarder, quittez l'application et copiez ce dossier (avec un stockage MongoDB, sauvegardez aussi la base). Pour mettre à jour, remplacez l'application : les données restent en place.
+
+### Réglages par variables d'environnement
+
+Ils sont facultatifs et se définissent avant le lancement.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `OLOGICDB_DESKTOP_PORT` | `3301` | port local ; s'il est occupé, un port libre est choisi |
+| `OLOGICDB_DATA_DIR` | voir ci-dessus | autre dossier de données |
+| `OLOGICDB_SQLITE_DIRS` | `<data>/sqlite` et votre dossier personnel | dossiers SQLite autorisés, qui **remplacent** ce défaut ; séparés par `:` (`;` sous Windows) |
+| `NODE_EXTRA_CA_CERTS` | aucun | autorité de certification privée (LDAPS, SSO) |
+
+Pour le SSO, déclarez l'URL de retour `http://127.0.0.1:3301/api/auth/oidc/callback` chez le fournisseur ; elle ne fonctionne que si le port 3301 est libre. Le SSO n'a pas été essayé dans l'application de bureau. Si la page du fournisseur reste affichée, **Affichage › Revenir à l'application** (`Ctrl+Maj+H`, `Cmd+Maj+H` sur macOS).
 
 ## Sauvegarde, restauration, mise à jour
 
