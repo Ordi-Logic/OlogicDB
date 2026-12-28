@@ -48,6 +48,7 @@ test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   await page.locator('.grid').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
   await expect(page.getByRole('cell', { name: 'event 499' })).toBeVisible();
 
+  await page.getByRole('button', { name: /^Filter/ }).click();
   await page.getByRole('button', { name: '+ Filter' }).click();
   await page.getByLabel('Field', { exact: true }).fill('n');
   await page.getByLabel('Value', { exact: true }).fill('42');
@@ -190,6 +191,7 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   await expect(main.locator('.grid tbody tr:has(td)').first()).toContainText('produit 43');
 
   // Filtre visuel vers JSON, puis un filtre trop complexe reste en JSON.
+  await page.getByRole('button', { name: /^Filter/ }).click();
   await page.getByRole('button', { name: '+ Filter' }).click();
   await page.getByLabel('Field', { exact: true }).fill('lieu.ville');
   await page.getByLabel('Value', { exact: true }).fill('Lyon');
@@ -377,6 +379,7 @@ test('outils MongoDB sur les documents : formulaire, explain, lot, import et exp
   expect(await stock.countDocuments({ _id: 's00', n: 100, lot: { $type: 'long' } })).toBe(1);
 
   // Explain et index proposé.
+  await page.getByRole('button', { name: /^Filter/ }).click();
   await page.getByRole('tab', { name: 'JSON', exact: true }).click();
   await main.locator('.filter-editor .view-lines').click();
   await page.keyboard.insertText('{"lot": 1}');
@@ -441,6 +444,7 @@ test('agrégation visuelle et favoris de filtre', async ({ page }) => {
   await button('ventes').click();
 
   // Filtre appliqué, mis en favori puis rechargé.
+  await main.getByRole('button', { name: /^Filter/ }).filter({ visible: true }).click();
   await button('+ Filter').click();
   await main.getByLabel('Field', { exact: true }).fill('ville');
   await main.getByLabel('Value', { exact: true }).fill('Metz');
