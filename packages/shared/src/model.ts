@@ -1,4 +1,9 @@
+import type { CollectionOptions, VALIDATION_ACTIONS, VALIDATION_LEVELS } from './mongo';
 // Sans dépendance : importé par le navigateur, où zod n'a pas sa place (CSP sans eval).
+export * from './mongo';
+export * from './mongoFilter';
+export * from './mongoTree';
+export * from './mongoUri';
 export const ENGINES = ['postgres', 'mysql', 'mariadb', 'mssql', 'sqlite', 'mongodb'] as const;
 export type Engine = (typeof ENGINES)[number];
 export const DEFAULT_PORTS: Record<Engine, number | undefined> = {
@@ -201,7 +206,9 @@ interface Account {
 export type AdminOp =
   | { kind: 'createDatabase'; name: string; /** MongoDB : une base n'existe qu'avec une collection. */ collection?: string }
   | { kind: 'dropDatabase'; name: string }
-  | (Target & { kind: 'createTable'; columns: ColumnSpec[] })
+  /** `options` : MongoDB seulement. */
+  | (Target & { kind: 'createTable'; columns: ColumnSpec[]; options?: CollectionOptions })
+  | (Target & { kind: 'setValidation'; validator: string; level: (typeof VALIDATION_LEVELS)[number]; action: (typeof VALIDATION_ACTIONS)[number] })
   | (Target & { kind: 'renameTable'; to: string })
   | (Target & { kind: 'truncateTable' | 'dropTable' | 'dropView' })
   | (Target & { kind: 'addColumn'; column: ColumnSpec })
@@ -209,7 +216,10 @@ export type AdminOp =
   | (Target & { kind: 'alterColumn'; column: string; type?: string; nullable?: boolean; default?: DefaultSpec | null })
   | (Target & { kind: 'renameColumn'; column: string; to: string })
   | (Target & { kind: 'dropColumn'; column: string })
-  | (Target & { kind: 'createIndex'; index: string; columns: { name: string; dir: 'asc' | 'desc' }[]; unique: boolean })
+  /** `sparse`, `ttl` (secondes) et `options` (JSON) : MongoDB seulement. */
+  | (Target & { kind: 'createIndex'; index: string; columns: { name: string; dir: 'asc' | 'desc' }[]; unique: boolean; sparse?: boolean; ttl?: number; options?: string })
+  /** MongoDB : remplace la source et le pipeline d'une vue. */
+  | (Target & { kind: 'updateView'; definition: string; source: string })
   | (Target & { kind: 'dropIndex'; index: string })
   /** SQL : `definition` est un SELECT. MongoDB : un pipeline JSON appliqué à `source`. */
   | (Target & { kind: 'createView'; definition: string; source?: string })
@@ -232,7 +242,7 @@ export const ADMIN_SUPPORT: Record<Engine, readonly AdminKind[]> = {
   mariadb: SERVER,
   mssql: SERVER,
   sqlite: [...TABLE_OPS, ...COLUMN_OPS],
-  mongodb: [...TABLE_OPS, ...DATABASE_OPS, ...USER_OPS],
+  mongodb: [...TABLE_OPS, 'updateView', 'setValidation', ...DATABASE_OPS, ...USER_OPS],
 };
 /** Réservées aux administrateurs : elles dépassent le contenu d'une base. */
 export const ADMIN_ONLY: readonly AdminKind[] = [...DATABASE_OPS, ...USER_OPS];

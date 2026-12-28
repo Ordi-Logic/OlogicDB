@@ -8,16 +8,20 @@ import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { HttpError } from '../errors';
-import { remote } from '../remote';
+import { maskUri, remote } from '../remote';
 import { resolveSqlitePath } from '../sqlitePath';
 import type { StoredConnection, StoredUser } from '../store';
 import { adminRoutes } from './admin';
 import { assistantRoutes } from './ai';
 import { dataRoutes } from './data';
+import { mongoRoutes } from './mongo';
+import { mongoServerRoutes } from './mongoServer';
 import { queryRoutes } from './query';
 
-const publicConnection = ({ passwordEnc, readPasswordEnc, ...c }: StoredConnection): Connection => ({
+const publicConnection = ({ passwordEnc, readPasswordEnc, uriEnc: _, ...c }: StoredConnection, uri: string): Connection => ({
   ...c,
+  useUri: !!c.useUri,
+  ...(uri ? { uriMasked: maskUri(uri) } : {}),
   readUsername: c.readUsername ?? '',
   ai: !!c.ai,
   hasPassword: !!passwordEnc,
@@ -37,6 +41,8 @@ export interface OpenOptions {
 export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   const canAccess = (user: StoredUser, c: StoredConnection) => user.role === 'admin' || c.userIds.includes(user.id);
 
+  const show = (c: StoredConnection) => publicConnection(c, c.uriEnc ? ctx.vault.decrypt(c.uriEnc, `${c.id}:uri`) : '');
+
   async function find(id: string): Promise<StoredConnection> {
     const connection = await ctx.repo().getConnection(id);
     if (!connection) throw new HttpError(404, 'not_found');
@@ -45,21 +51,26 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
 
   /** Construit l'enregistrement à partir de la saisie, en conservant les mots de passe quand c'est sûr. */
   function build(body: unknown, id: string, previous: StoredConnection | null): StoredConnection {
-    const { password, readPassword, ...data } = connectionSchema.parse(body);
+    const { password, readPassword, uri, ...data } = connectionSchema.parse(body);
+    const keptUri = data.useUri && !uri ? (previous?.uriEnc ?? null) : null;
+    if (data.useUri && !uri && !keptUri) throw new HttpError(400, 'invalid_input', 'uri');
 
     // Sans cela, changer l'hôte enverrait un mot de passe enregistré à un autre serveur.
     function secret(given: string | undefined, kept: string | null | undefined, user: 'username' | 'readUsername', context: string) {
       if (given !== undefined) return given ? ctx.vault.encrypt(given, context) : null;
       if (!previous || !kept) return null;
-      const target = ['engine', 'host', 'port', user, 'srv', 'tls', 'tlsVerify'] as const;
-      if (target.some((k) => data[k] !== previous[k])) throw new HttpError(400, 'password_required');
+      const target = ['engine', 'host', 'port', user, 'srv', 'tls', 'tlsVerify', 'useUri'] as const;
+      // Une nouvelle URI peut désigner un autre serveur.
+      if (uri || target.some((k) => data[k] !== (k === 'useUri' ? !!previous.useUri : previous[k]))) throw new HttpError(400, 'password_required');
       return kept;
     }
 
     return {
       ...data,
       id,
-      passwordEnc: secret(password, previous?.passwordEnc, 'username', id),
+      uriEnc: data.useUri ? (uri ? ctx.vault.encrypt(uri, `${id}:uri`) : keptUri) : null,
+      // Avec une URI, les identifiants y sont : aucun autre mot de passe n'est gardé.
+      passwordEnc: data.useUri ? null : secret(password, previous?.passwordEnc, 'username', id),
       readPasswordEnc: data.readUsername ? secret(readPassword, previous?.readPasswordEnc, 'readUsername', `${id}:read`) : null,
     };
   }
@@ -70,10 +81,13 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     const account =
       readOnly && c.readUsername
         ? { username: c.readUsername, password: decrypt(c.readPasswordEnc, `${c.id}:read`) }
-        : { username: c.username, password: decrypt(c.passwordEnc, c.id) };
+        : c.useUri
+          ? { username: '', password: '' }
+          : { username: c.username, password: decrypt(c.passwordEnc, c.id) };
     const config: ConnectionConfig = {
       ...c,
       ...account,
+      uri: c.useUri ? decrypt(c.uriEnc, `${c.id}:uri`) : undefined,
       readOnly,
       timeoutMs,
       file: c.engine === 'sqlite' ? resolveSqlitePath(c.file, ctx.env.sqliteDirs, ctx.env.dataDir) : '',
@@ -99,7 +113,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
       id: c.id, name: c.name, engine: c.engine, canQuery: canQuery(user, c), assistant: enabled && !!c.ai && canQuery(user, c),
     });
     return user.role === 'admin'
-      ? all.map((c) => ({ ...publicConnection(c), canQuery: true, assistant: enabled && !!c.ai }))
+      ? all.map((c) => ({ ...show(c), canQuery: true, assistant: enabled && !!c.ai }))
       : all.filter((c) => canAccess(user, c)).map(summary);
   });
 
@@ -108,7 +122,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     const connection = build(req.body, randomUUID(), null);
     await ctx.repo().saveConnection(connection);
     await audit(ctx, admin.username, 'connection', connection.name, `create, ${connection.engine}`);
-    return publicConnection(connection);
+    return show(connection);
   });
 
   app.put<Id>('/api/connections/:id', async (req) => {
@@ -116,7 +130,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     const connection = build(req.body, req.params.id, await find(req.params.id));
     await ctx.repo().saveConnection(connection);
     await audit(ctx, admin.username, 'connection', connection.name, `update, ${connection.engine}, users: ${connection.userIds.length}`);
-    return publicConnection(connection);
+    return show(connection);
   });
 
   app.delete<Id>('/api/connections/:id', async (req) => {
@@ -143,6 +157,8 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   const query = z.object({ db: z.string().min(1), schema: z.string().optional(), name: z.string().optional() });
 
   dataRoutes(app, ctx, { authorized, open });
+  mongoRoutes(app, ctx, { authorized, open });
+  mongoServerRoutes(app, ctx, { authorized, open });
   queryRoutes(app, ctx, { authorized, open });
   assistantRoutes(app, ctx, { authorized, open });
   adminRoutes(app, ctx, { authorized, open });

@@ -1,29 +1,24 @@
-import { EJSON } from 'bson';
 import type { Document, MongoClient } from 'mongodb';
 import type { BuilderSpec, ColumnRef, TableColumns } from '@ologicdb/shared';
-import { inferColumns } from './mongodb';
-import { relaxed, toMongoFilter } from './mongodbData';
-import { cancellable } from './run';
-import { DataError, type QueryAccess, type RawSet, type RawValue, type RunOptions } from './types';
+import { cancellable } from '../run';
+import { DataError, type QueryAccess, type RawSet, type RunOptions } from '../types';
+import type { Run } from './client';
+import { toMongoFilter } from './data';
+import { cellValue, parse as parseJson, stringify } from './ejson';
+import { assertSafe, assertSafeCommand, NO_RIGHTS } from './guard';
+import { inferColumns } from './index';
 
 const SAMPLED_COLLECTIONS = 50;
 const FIELD_SAMPLE = 20;
 
-type Run = <T>(fn: (client: MongoClient) => Promise<T>) => Promise<T>;
 
 /** Valeurs de grille à partir des documents, avec les colonnes dans l'ordre demandé. */
 function toSet(docs: Document[], truncated: boolean, names?: string[], keys = names): RawSet {
-  const plain = docs.map((d) => JSON.parse(relaxed(d)) as Record<string, unknown>);
+  const plain = docs.map((d) => JSON.parse(stringify(d)) as Record<string, unknown>);
   const fields = keys ?? inferColumns(docs).map((c) => c.name);
   return {
     columns: names ?? fields,
-    rows: plain.map((doc) =>
-      fields.map((field): RawValue => {
-        const v = doc[field];
-        if (v === undefined || v === null) return null;
-        return typeof v === 'object' ? JSON.stringify(v) : (v as RawValue);
-      }),
-    ),
+    rows: plain.map((doc) => fields.map((field) => cellValue(doc[field]))),
     truncated,
   };
 }
@@ -34,7 +29,7 @@ const isObject = (v: unknown): v is Document => !!v && typeof v === 'object' && 
 function parse(text: string): Document {
   let query: unknown;
   try {
-    query = EJSON.parse(text);
+    query = parseJson(text);
   } catch (err) {
     throw new DataError('invalid_query', (err as Error).message);
   }
@@ -107,7 +102,7 @@ export function pipeline(spec: BuilderSpec): { stages: Document[]; names?: strin
   return spec.columns.length ? { stages, names, keys } : { stages };
 }
 
-export function mongoQuery(run: Run, timeoutMs: number): QueryAccess {
+export function mongoQuery(run: Run, interruptible: Run, timeoutMs: number): QueryAccess {
   const options = { maxTimeMS: timeoutMs, promoteValues: false };
 
   async function execute(client: MongoClient, database: string, query: Document, maxRows: number): Promise<RawSet> {
@@ -145,15 +140,18 @@ export function mongoQuery(run: Run, timeoutMs: number): QueryAccess {
   return {
     runQuery: async (database, text, opts) => {
       const query = parse(text);
-      return run((c) => cancelled(c, opts, async () => [await execute(c, database, query, opts.maxRows)]));
+      const rights = opts.rights ?? NO_RIGHTS;
+      if (query.command) assertSafeCommand(database, query.command as Record<string, unknown>, rights);
+      else assertSafe(query, rights);
+      return interruptible((c) => cancelled(c, opts, async () => [await execute(c, database, query, opts.maxRows)]));
     },
 
     build: async (database, spec, opts) => {
       const { stages, names, keys } = pipeline(spec);
-      return run((c) =>
+      return interruptible((c) =>
         cancelled(c, opts, async () => {
           const docs = await c.db(database).collection(spec.from.name).aggregate(stages, options).toArray();
-          const text = EJSON.stringify({ collection: spec.from.name, aggregate: stages }, undefined, 2, { relaxed: true });
+          const text = stringify({ collection: spec.from.name, aggregate: stages });
           return { text, set: toSet(docs, false, names, keys) };
         }),
       );

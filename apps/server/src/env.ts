@@ -12,6 +12,8 @@ export interface Env {
   secureCookie: boolean;
   trustProxy: boolean;
   webDir: string;
+  /** Dossier de mongodump et mongorestore ; sinon, ceux du PATH. */
+  mongoTools?: string;
 }
 
 export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
@@ -25,5 +27,6 @@ export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
     secureCookie: vars.OLOGICDB_SECURE_COOKIE === '1',
     trustProxy: vars.OLOGICDB_TRUST_PROXY === '1',
     webDir: path.join(ROOT, 'apps/web/dist'),
+    mongoTools: vars.OLOGICDB_MONGO_TOOLS || undefined,
   };
 }

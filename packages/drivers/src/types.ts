@@ -1,4 +1,5 @@
-import type { AdminOp, BuilderSpec, DbObject, DbUser, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { Readable } from 'node:stream';
+import type { AdminOp, MongoAccount, MongoAccountOp, MongoTrash, MongoRestoreReport, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -13,6 +14,8 @@ export interface ConnectionConfig {
   tlsVerify: boolean;
   srv: boolean;
   timeoutMs?: number;
+  /** MongoDB : URI brute, à la place de l'hôte et du port. */
+  uri?: string;
   /** SQLite : ouvrir le fichier en lecture seule. Les autres moteurs s'appuient sur le compte utilisé. */
   readOnly?: boolean;
 }
@@ -46,6 +49,8 @@ export interface RowUpdate extends RowInput {
   key: Values;
   /** MongoDB : document tel que lu, pour détecter une modification concurrente. */
   original?: string;
+  /** MongoDB : le changement de `_id` est confirmé, le document est recréé. */
+  changeId?: boolean;
 }
 
 export interface DataAccess {
@@ -65,6 +70,8 @@ export interface RawSet {
 export interface RunOptions {
   maxRows: number;
   signal?: AbortSignal;
+  /** MongoDB : droits à vérifier sur la requête ; absents, les plus restreints. */
+  rights?: DocumentUser;
 }
 
 export interface QueryAccess {
@@ -88,7 +95,7 @@ export interface AdminPlan {
 }
 
 export interface AdminAccess {
-  planAdmin(database: string, op: AdminOp): Promise<AdminPlan>;
+  planAdmin(database: string, op: AdminOp, rights?: DocumentUser): Promise<AdminPlan>;
   /** Comptes du serveur (MongoDB : de la base d'authentification). */
   listUsers(database: string): Promise<DbUser[]>;
   /** Retourne le nombre de lignes insérées. En SQL, tout est annulé à la première erreur. */
@@ -97,7 +104,92 @@ export interface AdminAccess {
 /** SQL : valeurs par colonne. MongoDB : valeurs à interpréter, ou document en Extended JSON. */
 export type ImportRow = Record<string, Scalar> | { document: string };
 
+/** Moteurs à documents : ce que le modèle tables et colonnes ne couvre pas. */
+export interface DocumentAccess {
+  /** Collections et vues d'une base, avec de quoi construire l'arbre. */
+  collections(database: string): Promise<MongoCollectionList>;
+  databases(): Promise<MongoDatabaseInfo[]>;
+  /** `truncated` : au-delà de la limite, les collections restantes sont sans statistiques. */
+  stats(database: string): Promise<{ collections: MongoCollectionStats[]; truncated: boolean }>;
+  info(ref: ObjectRef): Promise<MongoInfo>;
+  /** Champs d'un échantillon de documents. */
+  fields(ref: ObjectRef): Promise<MongoField[]>;
+  /** Types et taux de présence des champs d'un échantillon. */
+  schema(ref: ObjectRef): Promise<MongoSchema>;
+  /** Valeurs les plus fréquentes d'un champ. */
+  values(ref: ObjectRef, field: string): Promise<MongoValueCount[]>;
+  find(ref: ObjectRef, query: DocumentQuery, user: DocumentUser): Promise<MongoFindResult>;
+  countMatching(ref: ObjectRef, filter: string, user: DocumentUser): Promise<number>;
+  /** Tous les documents filtrés, dans la limite de `max`, pour l'export. */
+  page(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, max: number, user: DocumentUser): Promise<RawPage>;
+  indexes(ref: ObjectRef): Promise<MongoIndex[]>;
+  serverStatus(): Promise<MongoServerStatus>;
+  operations(): Promise<MongoOperation[]>;
+  killOperation(id: string): Promise<void>;
+  accounts(): Promise<MongoAccount[]>;
+  /** Rôles d'une base, ceux du serveur compris. */
+  roles(database: string): Promise<MongoRole[]>;
+  manageAccount(op: MongoAccountOp): Promise<void>;
+  /** GridFS : pour ces méthodes, `ref.name` est le nom du bucket. */
+  files(ref: ObjectRef, query: { search: string; sort: string; dir: 'asc' | 'desc'; offset: number; limit: number }): Promise<{ files: MongoFile[]; total: number }>;
+  upload(ref: ObjectRef, filename: string, source: Readable): Promise<void>;
+  download(ref: ObjectRef, key: Values): Promise<{ filename: string; length: number; stream: Readable }>;
+  updateFile(ref: ObjectRef, key: Values, change: { filename?: string; metadata?: string }): Promise<void>;
+  removeFiles(ref: ObjectRef, keys: Values[]): Promise<number>;
+  /** Morceaux sans fichier, anciens d'au moins une heure. */
+  orphans(ref: ObjectRef, remove: boolean): Promise<{ count: number }>;
+  /** Compacte la collection ; retourne les octets rendus. */
+  compact(ref: ObjectRef): Promise<{ freed: number }>;
+  /** `$set` ou `$unset` d'un champ sur des documents désignés par leur clé ; retourne le nombre trouvé. */
+  modify(ref: ObjectRef, keys: Values[], change: { set?: { path: string; value: string }; unset?: string }): Promise<number>;
+  removeMany(ref: ObjectRef, keys: Values[]): Promise<number>;
+  /** Corbeille d'une collection : réglage et documents supprimés, du plus récent au plus ancien. */
+  trash(ref: ObjectRef, page: { offset: number; limit: number }): Promise<MongoTrash>;
+  /** Rétention en jours (0 : illimitée) ; null désactive sans vider. */
+  configureTrash(ref: ObjectRef, days: number | null): Promise<void>;
+  /** Un document dont l'`_id` est repris n'est pas restauré. */
+  restoreTrash(ref: ObjectRef, keys: Values[]): Promise<{ restored: number; skipped: number }>;
+  /** Sans `keys` : toute la corbeille. */
+  purgeTrash(ref: ObjectRef, keys?: Values[]): Promise<number>;
+  /** Archive `mongodump` d'une base. `tools` : dossier des outils, sinon ceux du PATH. */
+  dump(database: string, options: { gzip: boolean; tools?: string }): Promise<Readable>;
+  /** Sans `replace`, refusée si une collection de l'archive existe déjà. */
+  restore(database: string, file: string, options: { replace: boolean; tools?: string }): Promise<MongoRestoreReport>;
+  /** Tous les documents filtrés, un par un, en Extended JSON compact. */
+  stream(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, user: DocumentUser): AsyncGenerator<string>;
+  /** Ce qu'une opération en lot toucherait. */
+  affected(ref: ObjectRef, selection: Selection, change: BulkChange | undefined, user: DocumentUser): Promise<MongoAffected>;
+  /** Modifie, ou supprime sans `change`, par lots ; retourne le nombre de documents traités. */
+  batch(ref: ObjectRef, selection: Selection, change: BulkChange | undefined, user: DocumentUser, options: { signal: AbortSignal; progress: (done: number) => void }): Promise<number>;
+  load(ref: ObjectRef, rows: ImportRow[], options: { stopOnError: boolean }): Promise<MongoImportReport>;
+  explain(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, user: DocumentUser): Promise<MongoExplain>;
+  aggregate(ref: ObjectRef, pipeline: string, options: { limit: number; signal?: AbortSignal; preview?: boolean }, user: DocumentUser): Promise<Omit<MongoAggregateResult, 'durationMs'>>;
+}
+
+/** `keys` désigne des documents un par un ; sinon `filter` (vide : tous). */
+export interface Selection {
+  filter?: string;
+  keys?: Values[];
+}
+
+/** Ce que les garde-fous doivent savoir de l'utilisateur. */
+export interface DocumentUser {
+  /** $where, $function et $accumulator exécutent du code sur le serveur. */
+  admin: boolean;
+  /** $out et $merge écrivent. */
+  write: boolean;
+}
+export interface DocumentQuery {
+  /** Extended JSON ; vide : tous les documents. */
+  filter: string;
+  sort: MongoSort[];
+  limit: number;
+  offset: number;
+  after?: string;
+}
+
 export interface Adapter extends DataAccess, QueryAccess, AdminAccess {
+  documents?: DocumentAccess;
   /** Retourne la version du serveur. */
   test(): Promise<string>;
   listDatabases(): Promise<string[]>;
@@ -110,7 +202,7 @@ export const TIMEOUT_MS = 10_000;
 
 export class NotFoundError extends Error {}
 
-export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled' | 'unsupported_operation' | 'invalid_import';
+export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled' | 'unsupported_operation' | 'invalid_import' | 'restore_conflict' | 'invalid_archive' | 'tool_failed';
 export class DataError extends Error {
   constructor(public code: DataErrorCode, public detail?: string) {
     super(code);

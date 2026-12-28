@@ -1,40 +1,38 @@
-import { MongoClient, type Document } from 'mongodb';
+import type { Document } from 'mongodb';
 import type { ColumnInfo } from '@ologicdb/shared';
-import { mongoAdmin } from './mongodbAdmin';
-import { mongoData } from './mongodbData';
-import { mongoQuery } from './mongodbQuery';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig } from './types';
+import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig } from '../types';
+import { mongoAdmin } from './admin';
+import { mongoBackup } from './backup';
+import { dedicated, pooled } from './client';
+import { mongoData } from './data';
+import { mongoGridfs } from './gridfs';
+import { mongoQuery } from './query';
+import { mongoServer } from './server';
+import { mongoTools } from './tools';
+import { mongoTrash } from './trash';
+import { mongoTree } from './tree';
 
 const SAMPLE = 100;
 
 export function mongodb(config: ConnectionConfig): Adapter {
-  async function run<T>(fn: (client: MongoClient) => Promise<T>): Promise<T> {
-    const authority = config.srv ? config.host : `${config.host}:${config.port ?? 27017}`;
-    const client = new MongoClient(`mongodb${config.srv ? '+srv' : ''}://${authority}/`, {
-      ...(config.username
-        ? { auth: { username: config.username, password: config.password }, authSource: config.database || 'admin' }
-        : {}),
-      ...(config.srv ? {} : { directConnection: true }),
-      tls: config.tls || config.srv,
-      ...(config.tls && !config.tlsVerify ? { tlsAllowInvalidCertificates: true } : {}),
-      serverSelectionTimeoutMS: TIMEOUT_MS,
-      connectTimeoutMS: TIMEOUT_MS,
-      socketTimeoutMS: config.timeoutMs ?? TIMEOUT_MS,
-    });
-    try {
-      await client.connect();
-      return await fn(client);
-    } finally {
-      await client.close().catch(() => {});
-    }
-  }
+  const run = pooled(config);
+  const authDb = config.uri ? uriAuthSource(config.uri) : config.database || 'admin';
 
   return {
     ...mongoData(run, config.timeoutMs ?? TIMEOUT_MS),
-    ...mongoAdmin(run, config.database || 'admin'),
-    ...mongoQuery(run, config.timeoutMs ?? TIMEOUT_MS),
+    ...mongoAdmin(run, authDb),
+    // Une requête saisie s'interrompt en fermant son client : il n'est donc pas partagé.
+    ...mongoQuery(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
+    documents: {
+      ...mongoTree(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
+      ...mongoTools(run, config, config.timeoutMs ?? TIMEOUT_MS),
+      ...mongoGridfs(run, config, config.timeoutMs ?? TIMEOUT_MS),
+      ...mongoServer(run),
+      ...mongoBackup(run, config),
+      ...mongoTrash(run, config.timeoutMs ?? TIMEOUT_MS),
+    },
 
-    test: () => run(async (c) => {
+    test: () => dedicated(config)(async (c) => {
       const admin = c.db('admin');
       await admin.command({ listDatabases: 1, nameOnly: true, authorizedDatabases: true });
       return String((await admin.command({ buildInfo: 1 })).version);
@@ -78,6 +76,12 @@ export function mongodb(config: ConnectionConfig): Adapter {
   };
 }
 
+/** Base d'authentification désignée par une URI : `authSource`, sinon le chemin, sinon admin. */
+function uriAuthSource(uri: string): string {
+  const source = /[?&]authSource=([^&#]+)/i.exec(uri)?.[1] ?? /^[^:]+:\/\/[^/]*\/([^?#]+)/.exec(uri)?.[1];
+  return source ? decodeURIComponent(source) : 'admin';
+}
+
 export function inferColumns(docs: Document[]): ColumnInfo[] {
   const fields = new Map<string, { types: Set<string>; count: number }>();
   for (const doc of docs) {
@@ -97,7 +101,7 @@ export function inferColumns(docs: Document[]): ColumnInfo[] {
   }));
 }
 
-function bsonType(v: unknown): string {
+export function bsonType(v: unknown): string {
   if (v === null) return 'null';
   if (Array.isArray(v)) return 'array';
   if (v instanceof Date) return 'date';

@@ -2,8 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  CAPABILITIES, destroys, GRANT_LEVELS, type AdminKind, type AdminOp, type ColumnInfo, type ColumnSpec, type DefaultSpec, type Engine, type GrantLevel,
-} from '@ologicdb/shared/model';
+  CAPABILITIES, destroys, GRANT_LEVELS, type AdminKind, type AdminOp, type ColumnInfo, type ColumnSpec, type DefaultSpec, type Engine, type GrantLevel, GRANULARITIES, type CollectionOptions } from '@ologicdb/shared/model';
 import { api } from '../api';
 import { Modal } from './Modal';
 import { ErrorMessage, Field } from './ui';
@@ -105,6 +104,29 @@ export function AdminDialog({ context, request, onClose, onDone }: {
     index: '', username: '', host: hosts ? '%' : '', password: '', confirm: '',
   });
   const [unique, setUnique] = useState(false);
+  const [creation, setCreation] = useState({ type: 'standard', size: '', max: '', timeField: '', metaField: '', granularity: 'seconds', expire: '', validator: '' });
+  const choose = (key: keyof typeof creation) => ({
+    value: creation[key],
+    onChange: (e: { target: { value: string } }) => edit(setCreation)({ ...creation, [key]: e.target.value }),
+  });
+  const collectionOptions = (): CollectionOptions | undefined => {
+    const validator = creation.validator.trim() || undefined;
+    switch (creation.type) {
+      case 'capped':
+        return { capped: { size: Number(creation.size), max: creation.max ? Number(creation.max) : undefined }, validator };
+      case 'timeseries':
+        return {
+          timeseries: {
+            timeField: creation.timeField, metaField: creation.metaField || undefined, granularity: creation.granularity as 'seconds',
+            expireAfterSeconds: creation.expire ? Number(creation.expire) : undefined,
+          },
+        };
+      case 'gridfs':
+        return { gridfs: true };
+      default:
+        return validator ? { validator } : undefined;
+    }
+  };
   const [level, setLevel] = useState<GrantLevel>('read');
   const [columns, setColumns] = useState<ColumnDraft[]>(() =>
     current
@@ -139,7 +161,7 @@ export function AdminDialog({ context, request, onClose, onDone }: {
       case 'dropDatabase':
         return { kind, name: database };
       case 'createTable':
-        return { kind, ...object, columns: documents ? [] : columns.map(columnSpec) };
+        return documents ? { kind, ...object, columns: [], options: collectionOptions() } : { kind, ...object, columns: columns.map(columnSpec) };
       case 'renameTable':
         return { kind, ...object, to: text.to };
       case 'truncateTable':
@@ -165,6 +187,11 @@ export function AdminDialog({ context, request, onClose, onDone }: {
         return { kind, ...object, index: text.index, unique, columns: indexColumns };
       case 'dropIndex':
         return { kind, ...object, index: request.index! };
+      // Saisie dans l'onglet Validation, jamais par cette fenêtre.
+      case 'setValidation':
+        return { kind, ...object, validator: text.definition, level: 'strict', action: 'error' };
+      case 'updateView':
+        return { kind, ...object, definition: text.definition, source: text.source };
       case 'createView':
         return { kind, ...object, definition: text.definition, source: documents ? text.source : undefined };
       case 'createUser':
@@ -220,6 +247,36 @@ export function AdminDialog({ context, request, onClose, onDone }: {
         <Field label={t(kind === 'createView' ? 'admin.viewName' : documents ? 'admin.collectionName' : 'admin.tableName')}>
           <input required autoFocus {...field('name')} />
         </Field>
+      )}
+      {kind === 'createTable' && documents && (
+        <>
+          <Field label={t('mongo.collectionType')}>
+            <select {...choose('type')}>
+              {['standard', 'capped', 'timeseries', 'gridfs'].map((type) => <option key={type} value={type}>{t(`mongo.create.${type}`)}</option>)}
+            </select>
+          </Field>
+          {creation.type === 'capped' && (
+            <>
+              <Field label={t('mongo.create.size')}><input type="number" min={1} required {...choose('size')} /></Field>
+              <Field label={t('mongo.create.max')}><input type="number" min={1} {...choose('max')} /></Field>
+            </>
+          )}
+          {creation.type === 'timeseries' && (
+            <>
+              <Field label={t('mongo.create.timeField')}><input required {...choose('timeField')} /></Field>
+              <Field label={t('mongo.create.metaField')}><input {...choose('metaField')} /></Field>
+              <Field label={t('mongo.create.granularity')}>
+                <select {...choose('granularity')}>{GRANULARITIES.map((g) => <option key={g} value={g}>{g}</option>)}</select>
+              </Field>
+              <Field label={t('mongo.create.expire')}><input type="number" min={1} {...choose('expire')} /></Field>
+            </>
+          )}
+          {(creation.type === 'standard' || creation.type === 'capped') && (
+            <Field label={t('mongo.create.validator')}>
+              <textarea className="document" rows={4} spellCheck={false} {...choose('validator')} />
+            </Field>
+          )}
+        </>
       )}
       {kind === 'createTable' && !documents && (
         <fieldset>
@@ -299,6 +356,7 @@ export function AdminDialog({ context, request, onClose, onDone }: {
         </Field>
       )}
 
+      {documents && (kind === 'dropTable' || kind === 'truncateTable') && <p className="muted">{t('mongo.trash.bypass')}</p>}
       {statements && (
         <>
           <p className="muted">{statements.length ? t('admin.previewHelp') : t('admin.nothing')}</p>

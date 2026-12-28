@@ -9,7 +9,7 @@ Disponible :
 - assistant d'installation, configuration stockée dans SQLite ou MongoDB ;
 - login local, LDAP / Active Directory et SSO (OpenID Connect), rôles (administrateur, éditeur, lecteur), accès attribué connexion par connexion ;
 - gestionnaire de connexions (mots de passe chiffrés), test de connexion ;
-- explorateur bases → schémas → tables/collections → colonnes, index, clés ;
+- explorateur bases → schémas → tables/collections → colonnes, index, clés ; pour MongoDB, arbre propre aux collections, vues et buckets GridFS ;
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
 - éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
 - constructeur visuel : jointures, filtres, tri, agrégats ;
@@ -25,9 +25,9 @@ Disponible :
 
 | Rôle | Droits sur les connexions attribuées |
 |---|---|
-| Lecteur | consulter, exporter, utiliser le constructeur ; saisir des requêtes seulement avec un compte en lecture seule |
+| Lecteur | consulter, exporter, utiliser le constructeur, agréger sans écrire et sauvegarder une base (MongoDB) ; saisir des requêtes seulement avec un compte en lecture seule |
 | Éditeur | en plus, ajouter, modifier, supprimer et importer des données, modifier la structure (tables, colonnes, index, vues), saisir des requêtes |
-| Administrateur | tout, sur toutes les connexions, plus la création et la suppression de bases, les comptes des bases, les utilisateurs d'OlogicDB et le journal |
+| Administrateur | tout, sur toutes les connexions, plus la création et la suppression de bases, les comptes des bases, la restauration d'une base (MongoDB), les utilisateurs d'OlogicDB et le journal |
 
 Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base elle-même, donnez à la connexion un compte aux droits limités.
 
@@ -44,7 +44,7 @@ Une requête s'exécute avec **tous les droits du compte de base** de la connexi
 
 ## Administration
 
-L'onglet **Structure** d'une table porte les actions sur ses colonnes et ses index. Le bouton 🛠 d'une base dans l'explorateur ouvre la création de tables et de vues, et, pour les administrateurs, la gestion des bases et des comptes. L'import se fait depuis la grille de données.
+L'onglet **Structure** d'une table porte les actions sur ses colonnes et ses index (MongoDB : onglet **Index** des collections). Le bouton 🛠 d'une base dans l'explorateur ouvre la création de tables et de vues, et, pour les administrateurs, la gestion des bases et des comptes. L'import se fait depuis la grille de données.
 
 Chaque opération affiche les instructions exactes avant de les exécuter (mots de passe masqués). Supprimer ou vider demande de retaper le nom, et le journal garde les instructions. Une base supprimée ne se récupère que par une sauvegarde.
 
@@ -62,6 +62,34 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **Droits** : les niveaux « lecture », « lecture et écriture » et « tous les droits » portent sur la base affichée. Sous PostgreSQL ils couvrent les schémas existants et les tables que créera ensuite le compte de la connexion.
 - Les clés étrangères et les schémas se gèrent dans l'éditeur de requêtes.
 
+## MongoDB
+
+- **Connexion** : par hôte et identifiants, par formulaire guidé (serveur seul, jeu de répliques, SRV/Atlas, cluster ; authentification, TLS et options), ou par URI brute. Une URI aux options inconnues du formulaire reste en saisie brute. L'URI est chiffrée et n'est réaffichée qu'avec le mot de passe masqué ; la modifier par le formulaire demande de retaper le mot de passe. Les clients sont réutilisés puis fermés après 5 minutes d'inactivité.
+- **Arbre** : les vues sont rangées sous leur source ; `X.files` et `X.chunks` forment un bucket ; les collections `system.*` et `_trash_*` sont masquées par défaut. Le filtre porte sur les noms des bases, collections et vues. Le dépliage est mémorisé par connexion, dans le navigateur.
+- **Bases et collections** : cliquer une connexion liste les bases ; cliquer une base liste ses collections avec leurs tailles (300 au plus pour les statistiques).
+- **Documents** : affichage en tableau, arbre ou JSON ; colonnes masquables, déplaçables, redimensionnables et « à plat » ; tri sur plusieurs colonnes (Maj+clic). Le filtre se saisit en lignes ou en JSON. Sans filtre et trié par `_id`, les pages suivantes sont lues à partir du dernier document, sans recompter depuis le début.
+- **Modifier les documents** (éditeurs) : saisie en JSON avec insertion d'un ObjectId ou d'une date, duplication, et clic droit sur un champ pour le copier, le modifier (`$set`) ou le retirer (`$unset`). La sélection de plusieurs documents (500 au plus) permet de les supprimer ou d'y changer un champ.
+- **Changer un `_id`** recrée le document, après confirmation : en transaction sur un jeu de répliques ou un cluster ; sur un serveur seul, par suppression puis insertion, l'ancien document étant remis en place si l'insertion échoue.
+- **Collections et vues** : création depuis la page d'une base ; le pipeline et la source d'une vue se modifient dans son onglet **Infos**.
+- **Index** : liste, création (un ou plusieurs champs, unique, sparse, expiration TTL, options en JSON) et suppression, sauf `_id_`.
+- **Agrégation** : pipeline en JSON, résultats en tableau, arbre ou JSON (100, 1 000 ou 10 000 au plus), historique et favoris. Une étape `$out` ou `$merge` écrit dans la base : elle demande confirmation. Les exécutions sont inscrites au journal.
+- **Garde-fous**, vérifiés par le serveur à toute profondeur, dans les filtres, les agrégations, les vues et l'éditeur de requêtes : `$where`, `$function`, `$accumulator` (et `mapReduce`) sont réservés aux administrateurs ; `$out` et `$merge` sont refusés aux lecteurs, et dans le pipeline d'une vue à tous. Les bases `admin`, `local` et `config` ne peuvent pas être supprimées. Un éditeur garde les commandes brutes : la protection stricte reste celle du compte MongoDB de la connexion.
+- **Formulaire typé** : un document se saisit aussi champ par champ, avec son type ; le `$jsonSchema` de la collection propose les champs et les valeurs.
+- **En lot** (éditeurs) : modifier ou supprimer la sélection ou tous les documents d'un filtre. Un aperçu annonce le nombre et cinq exemples ; la tâche se suit et s'annule, et elle est refusée si le nombre a changé. Tout supprimer demande de retaper le nom. La tâche vit en mémoire : un redémarrage du serveur l'interrompt, sans annuler ce qui est fait.
+- **Export et import** : tout le résultat filtré en JSON, NDJSON ou CSV, envoyé en flux. Import JSON, NDJSON ou CSV avec aperçu et rapport par document (100 000 documents et 10 Mo au plus).
+- **Explain** : parcours complet ou index utilisé, documents et clés lus, tri en mémoire, et index proposé (égalité, tri, plage).
+- **Agrégation visuelle** : étapes à activer, déplacer et prévisualiser. L'aperçu n'exécute jamais `$out` ni `$merge`.
+- **Historique et favoris** des filtres et des pipelines. L'historique garde au plus 50 entrées par collection, dans la limite commune de 100 par utilisateur et par connexion.
+- **Schéma** : types et présence des champs sur 1 000 documents, valeurs les plus fréquentes, ouvertes en filtre d'un clic.
+- **Validation** : règle `$jsonSchema` en lignes ou en JSON, proposée d'après un échantillon et testée sur les documents existants avant d'être enregistrée.
+- **Collections** plafonnées, séries temporelles et buckets GridFS à la création ; compactage (un jeu de répliques peut le refuser sur son primaire).
+- **GridFS** : envoi (glisser-déposer), recherche, téléchargement, nom et métadonnées, suppression, morceaux orphelins de plus d'une heure. Aperçu des images, PDF, sons, vidéos et textes jusqu'à 2 Mo ; HTML et SVG ne sont montrés que comme du texte.
+- **Corbeille** (par collection, à activer dans son onglet **Corbeille**) : les documents supprimés depuis les écrans (un par un, en sélection ou par filtre) sont copiés dans `_trash_<collection>` avant d'être supprimés. Rétention en jours (0 : illimitée), appliquée par un index TTL ; réglages dans `_trash_config`. Restauration sans jamais écraser un `_id` repris, purge, vidage. **N'y passent pas** : vider ou supprimer la collection, les suppressions de l'éditeur de requêtes ou d'un autre programme, et les fichiers GridFS. Pas de corbeille pour les vues et les séries temporelles. Avec la corbeille, les suppressions sont plus lentes, et un document proche de 16 Mo ne peut pas être copié, donc pas supprimé.
+- **Sauvegarde et restauration** (page d'une base) : archive `mongodump --archive`, gzip au choix, par les outils officiels. Sauvegarde ouverte aux lecteurs ; restauration réservée aux administrateurs, vers la même base ou une autre, refusée si une collection existe déjà sauf remplacement explicite (les collections de l'archive sont alors supprimées, les autres restent). L'archive doit contenir une seule base ; `admin`, `local` et `config` sont exclues. La sauvegarde n'est pas un instantané : ce qui est écrit pendant qu'elle se fait peut n'y figurer qu'en partie. L'image Docker contient les outils ; ailleurs, installez les [MongoDB Database Tools](https://www.mongodb.com/docs/database-tools/) sur le serveur OlogicDB (PATH ou `OLOGICDB_MONGO_TOOLS`), sans quoi ces boutons n'apparaissent pas.
+- **Serveur** (administrateurs) : état en temps réel, opérations en cours et leur arrêt, comptes, rôles et privilèges, console `runCommand`.
+- Un document de plus d'un million de caractères est abrégé et ne peut pas être modifié.
+- **Compte aux droits limités** à certaines collections : MongoDB ne donne que leurs noms, les vues restent alors à la racine.
+
 ## Assistant IA
 
 Désactivé par défaut. Un administrateur l'active dans l'onglet **Assistant IA**, puis connexion par connexion. Il apparaît alors dans l'éditeur de requêtes pour les utilisateurs qui peuvent saisir des requêtes.
@@ -76,9 +104,9 @@ Les questions posées sont inscrites au journal. La clé d'API est chiffrée com
 ## Limites de l'édition
 
 - Une ligne n'est modifiable que si la table a une clé primaire ou une contrainte d'unicité sur des colonnes non nulles.
-- Les vues sont en lecture seule.
+- Les documents et lignes d'une vue sont en lecture seule.
 - Les colonnes binaires et géométriques, ainsi que les textes de plus de 20 000 caractères, ne sont pas modifiables.
-- MongoDB : dans un champ modifié, la distinction entre entier et réel suit la saisie (les champs non modifiés conservent leur type).
+- MongoDB : les documents sont en Extended JSON. Un nombre ordinaire est un entier 32 bits ou un réel ; les autres types gardent leur enveloppe (`{"$numberLong": "…"}`, `{"$numberDecimal": "…"}`, `{"$numberDouble": "2.0"}`…). Un entier au-delà de 2^53 écrit sans enveloppe est refusé.
 - En SQL, une modification remplace les colonnes saisies même si quelqu'un d'autre les a changées entre-temps ; MongoDB signale le conflit.
 - Un export est limité à 100 000 lignes.
 
@@ -129,7 +157,8 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 |---|---|
 | `npm run typecheck`, `npm run lint` | contrôles statiques |
 | `npm test` | tests sans serveur externe (SQLite) |
-| `npm run test:db:up` puis `npm run test:integration` | les six moteurs, OpenLDAP et Dex, dans des conteneurs jetables (prévoir 3 Go de mémoire libre) |
+| `npm run test:db:up` puis `npm run test:integration` | les six moteurs (MongoDB seul et en jeu de répliques), OpenLDAP et Dex, dans des conteneurs jetables (prévoir 3 Go de mémoire libre) |
+| `OLOGICDB_MONGO_TOOLS=/dossier` devant ces tests | où trouver `mongodump` et `mongorestore` s'ils ne sont pas dans le PATH ; sans eux, les tests de sauvegarde sont sautés |
 | `npm run test:db:down` | supprime ces conteneurs |
 | `npm run test:e2e` | parcours dans Chromium (`npx playwright install chromium` au préalable) |
 | `npm run test:e2e:integration` | idem, avec MongoDB, LDAP et SSO (conteneurs de test démarrés) |
@@ -146,6 +175,7 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 | `OLOGICDB_SQLITE_DIRS` | `<data>/sqlite` | dossiers dont les fichiers SQLite peuvent être ouverts |
 | `OLOGICDB_SECURE_COOKIE` | désactivé | `1` : cookie réservé à HTTPS |
 | `OLOGICDB_TRUST_PROXY` | désactivé | `1` : faire confiance aux en-têtes du proxy |
+| `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore` |
 | `OLOGICDB_SETUP_TOKEN` | aléatoire | jeton d'installation imposé |
 
 **Sauvegarde** : conservez le dossier de données. Sans la clé maître, les mots de passe des connexions sont perdus.

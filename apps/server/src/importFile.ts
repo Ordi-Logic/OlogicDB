@@ -1,5 +1,5 @@
 import { DataError, type ImportRow } from '@ologicdb/drivers';
-import { IMPORT_MAX_ROWS, type Scalar } from '@ologicdb/shared';
+import { IMPORT_MAX_ROWS, unsafeInteger, type Scalar } from '@ologicdb/shared';
 
 /** RFC 4180 : guillemets doublés, retours à la ligne dans les champs. `null` : champ vide non cité. */
 export function parseCsv(text: string): (string | null)[][] {
@@ -45,6 +45,9 @@ function fromCsv(content: string): ImportRow[] {
 }
 
 function fromJson(content: string, documents: boolean): ImportRow[] {
+  // Relire ce JSON arrondirait ces entiers sans prévenir.
+  const big = unsafeInteger(content);
+  if (big) throw new DataError('invalid_import', `JSON: ${big}`);
   let value: unknown;
   try {
     value = JSON.parse(content.replace(/^\uFEFF/, ''));
@@ -63,8 +66,17 @@ function fromJson(content: string, documents: boolean): ImportRow[] {
   });
 }
 
-export function parseImport(content: string, format: 'csv' | 'json', documents: boolean): ImportRow[] {
-  const rows = format === 'csv' ? fromCsv(content) : fromJson(content, documents);
+/** Un document par ligne ; chacun est lu à l'insertion, où son erreur est rapportée. */
+const fromNdjson = (content: string): ImportRow[] =>
+  content.replace(/^\uFEFF/, '').split('\n').flatMap((line) => (line.trim() ? [{ document: line.trim() }] : []));
+
+export function detectFormat(content: string): 'csv' | 'json' | 'ndjson' {
+  const start = content.replace(/^\uFEFF/, '').trimStart()[0];
+  return start === '[' ? 'json' : start === '{' ? 'ndjson' : 'csv';
+}
+
+export function parseImport(content: string, format: 'csv' | 'json' | 'ndjson', documents: boolean): ImportRow[] {
+  const rows = format === 'csv' ? fromCsv(content) : format === 'ndjson' ? fromNdjson(content) : fromJson(content, documents);
   if (rows.length > IMPORT_MAX_ROWS) throw new DataError('invalid_import', `> ${IMPORT_MAX_ROWS}`);
   return rows;
 }

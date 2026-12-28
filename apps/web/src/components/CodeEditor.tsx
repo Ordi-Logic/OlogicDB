@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { TableColumns } from '@ologicdb/shared/model';
-import { monaco, schemas } from './monaco';
+import { jsonWords, monaco, schemas } from './monaco';
 
 const isDark = () => {
   const chosen = document.documentElement.dataset.theme;
@@ -12,13 +12,15 @@ interface Props {
   language: 'sql' | 'json';
   tables: TableColumns[];
   label: string;
+  /** JSON : mots proposés à l'autocomplétion. */
+  completions?: string[];
   onChange: (value: string) => void;
   /** Ctrl+Entrée : la sélection, ou tout le texte. */
   onRun: (text: string) => void;
   handle: { current: { text: () => string; setValue: (v: string) => void } | null };
 }
 
-export default function CodeEditor({ initial, language, tables, label, onChange, onRun, handle }: Props) {
+export default function CodeEditor({ initial, language, tables, completions, label, onChange, onRun, handle }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   // Les rappels changent à chaque rendu ; l'éditeur, lui, n'est créé qu'une fois.
@@ -72,6 +74,11 @@ export default function CodeEditor({ initial, language, tables, label, onChange,
     const model = editor.current?.getModel();
     if (model) schemas.set(model, tables);
   }, [tables]);
+
+  useEffect(() => {
+    const model = editor.current?.getModel();
+    if (model && completions) jsonWords.set(model, completions);
+  }, [completions]);
 
   return <div className="code-editor" ref={host} />;
 }

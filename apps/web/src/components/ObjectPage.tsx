@@ -5,7 +5,16 @@ import { Icon } from './Icon';
 import { AdminDialog, type AdminRequest } from './AdminDialog';
 import { useTranslation } from 'react-i18next';
 import { DataTab } from './DataTab';
-import { describeQuery, type ObjectTarget } from './Tree';
+import { AggregateTab } from './mongo/AggregateTab';
+import { BucketInfo } from './mongo/BucketInfo';
+import { FilesTab } from './mongo/FilesTab';
+import { IndexesTab } from './mongo/IndexesTab';
+import { SchemaTab } from './mongo/SchemaTab';
+import { TrashTab } from './mongo/TrashTab';
+import { ValidationTab } from './mongo/ValidationTab';
+import { DocumentsTab } from './mongo/DocumentsTab';
+import { InfoTab } from './mongo/InfoTab';
+import { describeQuery, type ObjectSection, type ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
 function Table({ title, head, rows }: { title: string; head: string[]; rows: ReactNode[][] }) {
@@ -37,7 +46,6 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
   const { t } = useTranslation();
   const query = useQuery(describeQuery(target));
   const [request, setRequest] = useState<AdminRequest | null>(null);
-  const { documents } = CAPABILITIES[target.engine];
   const view = target.kind === 'view';
   const supports = (kind: AdminKind) => canWrite && ADMIN_SUPPORT[target.engine].includes(kind) && (!view || kind === 'dropView');
   const object = { schema: target.schema, name: target.name };
@@ -68,7 +76,6 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
             {action('truncateTable', {}, true)}
             {view ? action('dropView', {}, true) : action('dropTable', {}, true)}
           </div>
-          {data.sampled !== undefined && <p className="muted">{t('structure.sampled', { count: data.sampled })}</p>}
           <Table
             title={t('structure.columns')}
             head={[...['name', 'type', 'nullable', 'default', 'primary'].map((k) => t(`structure.${k}`)), ...(columnActions ? [''] : [])]}
@@ -93,18 +100,16 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
               ...(supports('dropIndex') ? [!i.primary && action('dropIndex', { index: i.name }, true, i.name)] : []),
             ])}
           />
-          {!documents && (
-            <Table
-              title={t('structure.keys')}
-              head={[t('structure.name'), t('structure.type'), t('structure.columns'), t('structure.references')]}
-              rows={data.keys.map((k) => [
-                k.name,
-                t(`keyKinds.${k.kind}`),
-                k.columns.join(', '),
-                k.refTable ? `${k.refTable} (${k.refColumns?.join(', ')})` : '',
-              ])}
-            />
-          )}
+          <Table
+            title={t('structure.keys')}
+            head={[t('structure.name'), t('structure.type'), t('structure.columns'), t('structure.references')]}
+            rows={data.keys.map((k) => [
+              k.name,
+              t(`keyKinds.${k.kind}`),
+              k.columns.join(', '),
+              k.refTable ? `${k.refTable} (${k.refColumns?.join(', ')})` : '',
+            ])}
+          />
         </>
       )}
       {request && (
@@ -122,19 +127,81 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
   );
 }
 
-export function ObjectPage({ target, canWrite, onChanged }: { target: ObjectTarget; canWrite: boolean; onChanged: Changed }) {
+interface PageProps {
+  target: ObjectTarget;
+  userId: string;
+  section: ObjectSection;
+  onSection: (section: ObjectSection) => void;
+  canWrite: boolean;
+  onChanged: Changed;
+  onOpen: (target: ObjectTarget) => void;
+}
+
+export function ObjectPage({ target, userId, section, onSection, canWrite, onChanged, onOpen }: PageProps) {
   const { t } = useTranslation();
-  const [view, setView] = useState<'data' | 'structure'>('data');
+  const { documents } = CAPABILITIES[target.engine];
+  const bucket = target.bucket ? target.name.slice(0, -6) : null;
+  const sections: ObjectSection[] = !documents
+    ? ['data', 'structure']
+    : bucket !== null ? ['files', 'index', 'info']
+    : target.kind === 'view' ? ['data', 'aggregate', 'schema', 'info'] : ['data', 'aggregate', 'index', 'schema', 'validation', 'trash', 'info'];
+  /** Filtre demandé par l'onglet Schéma. */
+  const [filter, setFilter] = useState<{ text: string }>();
+  // Une fois chargés, documents et agrégation restent montés : filtre, page et pipeline survivent aux autres sections.
+  const [visited, setVisited] = useState<ReadonlySet<ObjectSection>>(() => new Set([section]));
+  if (!visited.has(section)) setVisited(new Set([...visited, section]));
+  const names = { files: 'mongo.files.title', data: 'mongo.documents', aggregate: 'mongo.aggregation', index: 'mongo.index', schema: 'mongo.schema', validation: 'mongo.validation', trash: 'mongo.trash.title', info: 'mongo.info', structure: 'views.structure' };
+  const label = (s: ObjectSection) => t(documents ? names[s] : `views.${s}`);
   return (
     <>
-      <h2>{target.name}</h2>
+      <h2>{bucket ?? target.name}</h2>
       <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
       <div className="actions views">
-        {(['data', 'structure'] as const).map((v) => (
-          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{t(`views.${v}`)}</button>
+        {sections.map((s) => (
+          <button key={s} aria-pressed={section === s} onClick={() => onSection(s)}>{label(s)}</button>
         ))}
       </div>
-      {view === 'data' ? <DataTab target={target} canWrite={canWrite} /> : <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
+      {documents ? (
+        <>
+          {visited.has('data') && (
+            <div className="section" hidden={section !== 'data'}>
+              <DocumentsTab target={target} userId={userId} canWrite={canWrite} filter={filter} />
+            </div>
+          )}
+          {visited.has('aggregate') && (
+            <div className="section" hidden={section !== 'aggregate'}>
+              <AggregateTab target={target} userId={userId} />
+            </div>
+          )}
+          {bucket !== null && section === 'files' && <FilesTab target={target} bucket={bucket} canWrite={canWrite} />}
+          {bucket === null && section === 'index' && <IndexesTab target={target} canWrite={canWrite} onChanged={onChanged} />}
+          {bucket !== null && section === 'index' && [target.name, `${bucket}.chunks`].map((name) => (
+            <div key={name}>
+              <h3>{name}</h3>
+              <IndexesTab target={{ ...target, name }} canWrite={canWrite} onChanged={onChanged} />
+            </div>
+          ))}
+          {bucket !== null && section === 'info' && <BucketInfo target={target} bucket={bucket} canWrite={canWrite} onChanged={onChanged} />}
+          {section === 'schema' && (
+            <SchemaTab target={target} onFilter={(text) => { setFilter({ text }); onSection('data'); }} />
+          )}
+          {section === 'trash' && <TrashTab target={target} canWrite={canWrite} />}
+          {section === 'validation' && <ValidationTab target={target} canWrite={canWrite} onChanged={onChanged} />}
+        </>
+      ) : (
+        <>
+          {section === 'data' && <DataTab target={target} canWrite={canWrite} />}
+          {section === 'structure' && <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
+        </>
+      )}
+      {section === 'info' && documents && bucket === null && (
+        <InfoTab
+          target={target}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          onOpenSource={(name) => onOpen({ ...target, name, kind: 'collection' })}
+        />
+      )}
     </>
   );
 }

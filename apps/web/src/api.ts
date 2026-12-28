@@ -41,6 +41,15 @@ export async function download(url: string, body: unknown, filename: string): Pr
   return { truncated: res.headers.get('x-ologicdb-truncated') === '1' };
 }
 
+/** Envoie un fichier tel quel, sans le charger en mémoire. */
+export async function upload<T>(url: string, file: Blob): Promise<T> {
+  const res = await fetch(`/api${url}`, { method: 'POST', headers: { 'x-ologicdb': '1', 'content-type': 'application/octet-stream' }, body: file }).catch(() => {
+    throw new ApiError('network');
+  });
+  if (!res.ok) await fail(res);
+  return (await res.json()) as T;
+}
+
 export function saveFile(content: Blob, filename: string) {
   const href = URL.createObjectURL(content);
   const link = Object.assign(document.createElement('a'), { href, download: filename });

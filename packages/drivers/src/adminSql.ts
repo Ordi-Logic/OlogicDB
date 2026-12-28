@@ -315,6 +315,9 @@ async function script(c: Context, op: AdminOp): Promise<Script> {
     case 'createView':
       // Le point-virgule final terminerait l'instruction trop tôt sur certains moteurs.
       return one(`create view ${c.full(op.schema, op.name)} as\n${op.definition.replace(/;\s*$/, '')}`);
+    case 'setValidation':
+    case 'updateView':
+      throw new DataError('unsupported_operation', op.kind);
     case 'dropView':
       return one(`drop view ${c.full(op.schema, op.name)}`);
     case 'dropTable':

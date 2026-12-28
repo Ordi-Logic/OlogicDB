@@ -4,6 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError } from 'fastify';
 import { ZodError } from 'zod';
+import { closeMongoClients } from '@ologicdb/drivers';
 import type { AppContext } from './context';
 import { HttpError } from './errors';
 import { aiSettingsRoutes } from './routes/ai';
@@ -59,6 +60,9 @@ export async function buildApp(ctx: AppContext, options: { logger?: boolean | { 
       : reply.code(404).send({ error: 'not_found' }),
   );
 
-  app.addHook('onClose', async () => ctx.store?.close());
+  app.addHook('onClose', async () => {
+    await closeMongoClients();
+    await ctx.store?.close();
+  });
   return app;
 }
