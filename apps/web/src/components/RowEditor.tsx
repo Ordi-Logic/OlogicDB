@@ -5,7 +5,7 @@ import { cellText } from './CellValue';
 import { Modal } from './Modal';
 import { DocumentForm, type Schema } from './mongo/DocumentForm';
 import type { Json } from './mongo/format';
-import { ErrorMessage } from './ui';
+import { ErrorMessage, Tabs } from './ui';
 
 /** Fenêtre d'édition : enregistrer ou annuler. */
 function Editor({ title, onClose, onSubmit, error, busy, children }: {
@@ -130,8 +130,7 @@ export function DocumentEditor({ initial, onSave, form, ...modal }: Common & { i
     <Editor {...modal} onSubmit={() => onSave(text)}>
       {form && (
         <div className="actions">
-          <button type="button" className="toggle-button" aria-pressed={!parsed} onClick={() => setAsTree(false)}>JSON</button>
-          <button type="button" className="toggle-button" aria-pressed={!!parsed} disabled={!asForm(text)} onClick={() => setAsTree(true)}>{t('mongo.form')}</button>
+          <Tabs items={[{ id: 'json', label: 'JSON' }, { id: 'form', label: t('mongo.form'), disabled: !asForm(text) }]} value={parsed ? 'form' : 'json'} onChange={(m) => setAsTree(m === 'form')} />
         </div>
       )}
       {parsed ? (

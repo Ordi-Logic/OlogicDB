@@ -7,7 +7,7 @@ import { useStored } from '../../useStored';
 import { Icon } from '../Icon';
 import { DocumentEditor } from '../RowEditor';
 import { params, type ObjectTarget } from '../Tree';
-import { ErrorMessage } from '../ui';
+import { ErrorMessage, Tabs } from '../ui';
 import { columnsOf, flatten, JsonView, moved, NO_PREFS, TableView, TreeView, valueAt, type ColumnPrefs } from './DocumentViews';
 import { BulkDialog, type BulkTarget } from './BulkDialog';
 import type { Schema } from './DocumentForm';
@@ -253,9 +253,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
       </div>
 
       <div className="actions">
-        {VIEWS.map((v) => (
-          <button key={v} className="toggle-button" aria-pressed={view === v} onClick={() => setView(v)}>{t(`mongo.view.${v}`)}</button>
-        ))}
+        <Tabs items={VIEWS.map((v) => ({ id: v, label: t(`mongo.view.${v}`) }))} value={view} onChange={setView} />
         {view === 'table' && (
           <>
             <label className="check">

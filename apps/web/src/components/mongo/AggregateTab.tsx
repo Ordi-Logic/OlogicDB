@@ -5,7 +5,7 @@ import { AGGREGATE_LIMITS, WRITE_STAGES, type MongoAggregateResult, type MongoFi
 import { api } from '../../api';
 import { useStored } from '../../useStored';
 import { params, type ObjectTarget } from '../Tree';
-import { ErrorMessage } from '../ui';
+import { ErrorMessage, Tabs } from '../ui';
 import { columnsOf, JsonView, NO_PREFS, TableView, TreeView, type ColumnPrefs } from './DocumentViews';
 import type { Json } from './format';
 import { PipelineBuilder, toPipeline, toStages, type Stage } from './PipelineBuilder';
@@ -110,8 +110,7 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
   return (
     <div className="data aggregate">
       <div className="actions">
-        <button type="button" className="toggle-button" aria-pressed={!!stages} onClick={() => !stages && toVisual()}>{t('mongo.visual')}</button>
-        <button type="button" className="toggle-button" aria-pressed={!stages} onClick={toJson}>JSON</button>
+        <Tabs items={[{ id: 'visual', label: t('mongo.visual') }, { id: 'json', label: 'JSON' }]} value={stages ? 'visual' : 'json'} onChange={(m) => (m === 'visual' ? toVisual() : toJson())} />
         {unreadable && <small className="error" role="alert">{t('mongo.badPipeline')}</small>}
       </div>
       {stages ? (
@@ -156,9 +155,7 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
       {result && (
         <>
           <div className="actions">
-            {VIEWS.map((v) => (
-              <button key={v} className="toggle-button" aria-pressed={view === v} onClick={() => setView(v)}>{t(`mongo.view.${v}`)}</button>
-            ))}
+            <Tabs items={VIEWS.map((v) => ({ id: v, label: t(`mongo.view.${v}`) }))} value={view} onChange={setView} />
             <span className="spacer" />
             <span>{preview.data ? t('mongo.previewed', { count: docs.length }) : t('mongo.results', { count: docs.length, ms: result.durationMs })}</span>
             {result.truncated && <span className="error">{t('query.truncated')}</span>}

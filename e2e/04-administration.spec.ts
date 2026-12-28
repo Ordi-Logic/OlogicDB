@@ -39,7 +39,7 @@ test('administration : table, colonnes, index, vue, import et journal', async ({
 
   await aside.getByRole('button', { name: 'main', exact: true }).click();
   await aside.getByRole('button', { name: 'stock', exact: true }).click();
-  await page.getByRole('button', { name: 'Structure' }).click();
+  await page.getByRole('tab', { name: 'Structure' }).click();
 
   await page.getByRole('button', { name: 'Add a column' }).click();
   await dialog.getByLabel('Column name').fill('qty');
@@ -59,7 +59,7 @@ test('administration : table, colonnes, index, vue, import et journal', async ({
   await expect(page.getByRole('cell', { name: 'ix_stock_label', exact: true })).toBeVisible();
 
   // Import CSV depuis la grille ; une erreur n'écrit rien.
-  await page.getByRole('button', { name: 'Data', exact: true }).click();
+  await page.getByRole('tab', { name: 'Data', exact: true }).click();
   const file = 'test-results/stock.csv';
   const importFile = async (content: string) => {
     writeFileSync(file, content);
@@ -77,7 +77,7 @@ test('administration : table, colonnes, index, vue, import et journal', async ({
   await expect(page.getByRole('cell', { name: 'clou' })).toBeVisible();
 
   // Une action destructrice demande de retaper le nom.
-  await page.getByRole('button', { name: 'Structure' }).click();
+  await page.getByRole('tab', { name: 'Structure' }).click();
   await page.getByRole('button', { name: 'Drop column qty' }).or(page.getByRole('button', { name: 'Drop qty' })).click();
   await expect(dialog.locator('pre')).toContainText('drop column "qty"');
   await expect(dialog.getByRole('button', { name: 'Execute' })).toBeDisabled();
@@ -96,7 +96,7 @@ test('administration : table, colonnes, index, vue, import et journal', async ({
 
   // Supprimer la table ferme son onglet.
   await page.getByRole('button', { name: 'stock', exact: true }).first().click();
-  await page.getByRole('button', { name: 'Structure' }).filter({ visible: true }).click();
+  await page.getByRole('tab', { name: 'Structure' }).filter({ visible: true }).click();
   await page.getByRole('button', { name: 'Drop', exact: true }).filter({ visible: true }).last().click();
   await dialog.getByLabel('To confirm, type: stock').fill('stock');
   await execute();

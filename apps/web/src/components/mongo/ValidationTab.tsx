@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { VALIDATION_ACTIONS, VALIDATION_LEVELS, type AdminOp, type MongoFindResult, type MongoInfo, type MongoSchema } from '@ologicdb/shared/model';
 import { api } from '../../api';
 import { params, type ObjectTarget } from '../Tree';
-import { ErrorMessage, Field } from '../ui';
+import { ErrorMessage, Field, Tabs } from '../ui';
 
 const CodeEditor = lazy(() => import('../CodeEditor'));
 
@@ -141,8 +141,7 @@ function Editor({ target, canWrite, options, onChanged }: { target: ObjectTarget
   return (
     <>
       <div className="actions">
-        <button type="button" className="toggle-button" aria-pressed={!!rules} disabled={!rules && !toRules(text)} onClick={() => setRules(toRules(validator()))}>{t('mongo.visual')}</button>
-        <button type="button" className="toggle-button" aria-pressed={!rules} onClick={() => { setText(validator()); setRules(null); }}>JSON</button>
+        <Tabs items={[{ id: 'visual', label: t('mongo.visual'), disabled: !rules && !toRules(text) }, { id: 'json', label: 'JSON' }]} value={rules ? 'visual' : 'json'} onChange={(m) => { if (m === 'visual') setRules(toRules(validator())); else { setText(validator()); setRules(null); } }} />
         {canWrite && <button type="button" disabled={proposal.isPending} onClick={() => proposal.mutate()}>{t('mongo.propose')}</button>}
       </div>
       {rules ? (

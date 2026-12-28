@@ -90,7 +90,7 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await page.locator('.tabs').getByRole('button', { name: 'facture', exact: true }).click();
   await expect(bodyRows).toHaveCount(3);
 
-  await page.getByRole('button', { name: 'Structure', exact: true }).click();
+  await page.getByRole('tab', { name: 'Structure', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'ix_facture_client', exact: true })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'client (id)' })).toBeVisible();
   await aside.getByRole('button', { name: 'Déplier facture' }).click();

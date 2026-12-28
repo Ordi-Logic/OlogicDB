@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AUDIT_CATEGORIES, type AuditEntry } from '@ologicdb/shared/model';
 import { api } from '../api';
-import { ErrorMessage } from './ui';
+import { ErrorMessage, Tabs } from './ui';
 
 export function AuditPage() {
   const { t, i18n } = useTranslation();
@@ -17,11 +17,7 @@ export function AuditPage() {
   return (
     <>
       <p className="muted">{t('audit.help')}</p>
-      <div className="actions views">
-        {AUDIT_CATEGORIES.map((c) => (
-          <button key={c} aria-pressed={category === c} onClick={() => setCategory(c)}>{t(`audit.categories.${c}`)}</button>
-        ))}
-      </div>
+      <Tabs items={AUDIT_CATEGORIES.map((c) => ({ id: c, label: t(`audit.categories.${c}`) }))} value={category} onChange={setCategory} />
       <ErrorMessage error={query.error} />
       {query.data?.length === 0 && <p className="muted">{t('common.empty')}</p>}
       {!!query.data?.length && (
