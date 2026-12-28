@@ -1,7 +1,9 @@
-import type { AuditEntry, ConnectionData, SavedQuery, User } from '@ologicdb/shared';
+import type { AuditAction, AuditEntry, ConnectionData, SavedQuery, User } from '@ologicdb/shared';
 
 export interface StoredUser extends User {
   passwordHash: string | null;
+  /** Identifiant chez l'annuaire ou le fournisseur SSO ; jamais envoyé au navigateur. */
+  externalId?: string;
 }
 export interface StoredConnection extends ConnectionData {
   id: string;
@@ -51,7 +53,10 @@ export interface ConfigRepository {
 
   addAudit(entry: AuditEntry): Promise<void>;
   /** Les plus récentes d'abord. */
-  listAudit(limit: number): Promise<AuditEntry[]>;
+  listAudit(limit: number, actions?: readonly AuditAction[]): Promise<AuditEntry[]>;
+
+  getSetting(key: string): Promise<string | null>;
+  saveSetting(key: string, value: string): Promise<void>;
 
   close(): Promise<void>;
 }

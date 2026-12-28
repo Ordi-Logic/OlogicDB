@@ -1,15 +1,27 @@
 import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AuditEntry } from '@ologicdb/shared/model';
+import { AUDIT_CATEGORIES, type AuditEntry } from '@ologicdb/shared/model';
 import { api } from '../api';
 import { ErrorMessage } from './ui';
 
 export function AuditPage() {
   const { t, i18n } = useTranslation();
-  const query = useQuery({ queryKey: ['audit'], queryFn: () => api<AuditEntry[]>('/audit'), staleTime: 0 });
+  // Séparées pour que les connexions des utilisateurs ne noient pas les écritures.
+  const [category, setCategory] = useState<(typeof AUDIT_CATEGORIES)[number]>('data');
+  const query = useQuery({
+    queryKey: ['audit', category],
+    queryFn: () => api<AuditEntry[]>(`/audit?category=${category}`),
+    staleTime: 0,
+  });
   return (
     <>
       <p className="muted">{t('audit.help')}</p>
+      <div className="actions views">
+        {AUDIT_CATEGORIES.map((c) => (
+          <button key={c} aria-pressed={category === c} onClick={() => setCategory(c)}>{t(`audit.categories.${c}`)}</button>
+        ))}
+      </div>
       <ErrorMessage error={query.error} />
       {query.data?.length === 0 && <p className="muted">{t('common.empty')}</p>}
       {!!query.data?.length && (

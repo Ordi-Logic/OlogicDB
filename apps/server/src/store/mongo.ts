@@ -23,6 +23,7 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
   const connections = db.collection<ConnectionDoc>('connections');
   const sessions = db.collection<SessionDoc>('sessions');
   const audit = db.collection<AuditEntry>('audit');
+  const settings = db.collection<{ _id: string; value: string }>('settings');
   const queries = db.collection<StoredQuery & { _id: string; seq: number }>('queries');
   // Départage les requêtes d'une même milliseconde.
   let seq = 0;
@@ -102,8 +103,17 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     async addAudit(entry) {
       await audit.insertOne({ ...entry });
     },
-    listAudit: (limit) =>
-      audit.find({}, { projection: { _id: 0 } }).sort({ at: -1, _id: -1 }).limit(limit).toArray(),
+    listAudit: (limit, actions) =>
+      audit
+        .find(actions ? { action: { $in: [...actions] } } : {}, { projection: { _id: 0 } })
+        .sort({ at: -1, _id: -1 })
+        .limit(limit)
+        .toArray(),
+
+    getSetting: async (key) => (await settings.findOne({ _id: key }))?.value ?? null,
+    async saveSetting(key, value) {
+      await settings.replaceOne({ _id: key }, { value }, { upsert: true });
+    },
 
     close: () => client.close(),
   };

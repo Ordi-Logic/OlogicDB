@@ -7,6 +7,7 @@ import { signOut } from '../session';
 import { AccountPage } from './AccountPage';
 import { AdminTab } from './AdminTab';
 import { AuditPage } from './AuditPage';
+import { AuthSettingsPage } from './AuthSettingsPage';
 import { BuilderTab } from './BuilderTab';
 import { ConnectionsPage } from './ConnectionsPage';
 import { ObjectPage } from './ObjectPage';
@@ -16,7 +17,7 @@ import { Tree, type DatabaseTarget, type ObjectTarget, type Tool } from './Tree'
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
-type Page = 'home' | 'connections' | 'users' | 'audit' | 'account';
+type Page = 'home' | 'connections' | 'users' | 'authentication' | 'audit' | 'account';
 
 type Tab = { id: string; title: string; connectionId: string } & (
   | { kind: 'object'; target: ObjectTarget }
@@ -98,7 +99,9 @@ export function Shell({ user }: { user: User }) {
     if (e.key === 'ArrowRight') resize(width - 20);
   };
 
-  const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'audit', 'account'] : ['home', 'account'];
+  // Le mot de passe d'un compte externe se gère dans l'annuaire ou chez le fournisseur.
+  const own: Page[] = user.source === 'local' ? ['account'] : [];
+  const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'authentication', 'audit', ...own] : ['home', ...own];
   // Une connexion supprimée ne doit plus garder d'onglet ouvert.
   const visible = tabs.filter((x) => connections.data?.some((c) => c.id === x.connectionId));
   const canQuery = (id: string) => !!connections.data?.find((c) => c.id === id)?.canQuery;
@@ -141,6 +144,7 @@ export function Shell({ user }: { user: User }) {
             )}
             {active === 'connections' && <ConnectionsPage />}
             {active === 'users' && <UsersPage me={user} />}
+            {active === 'authentication' && <AuthSettingsPage />}
             {active === 'audit' && <AuditPage />}
             {active === 'account' && <AccountPage />}
           </div>

@@ -120,3 +120,9 @@ pre { margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6
 .column-row > .column-fields { flex: 1; }
 .column-fields > input:not([type='checkbox']) { width: 9rem; }
 dialog:has(.column-row) { width: min(920px, 96vw); }
+
+a.button { text-align: center; text-decoration: none; color: inherit; border: 1px solid var(--border); border-radius: 6px; padding: 4px 10px; }
+a.button:hover { background: var(--hover); }
+.auth-settings { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
+.auth-settings p { margin: 0; }
+.views { flex: none; }

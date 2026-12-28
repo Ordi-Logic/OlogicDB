@@ -7,6 +7,7 @@ import { ZodError } from 'zod';
 import type { AppContext } from './context';
 import { HttpError } from './errors';
 import { authRoutes } from './routes/auth';
+import { authSettingsRoutes } from './routes/authSettings';
 import { connectionRoutes } from './routes/connections';
 import { setupRoutes } from './routes/setup';
 import { userRoutes } from './routes/users';
@@ -44,6 +45,7 @@ export async function buildApp(ctx: AppContext, options: { logger?: boolean } = 
 
   setupRoutes(app, ctx);
   authRoutes(app, ctx);
+  authSettingsRoutes(app, ctx);
   userRoutes(app, ctx);
   connectionRoutes(app, ctx);
 

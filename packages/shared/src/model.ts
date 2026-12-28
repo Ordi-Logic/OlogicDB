@@ -145,10 +145,15 @@ export interface SavedQuery {
   ok?: boolean;
 }
 
+export const DATA_ACTIONS = ['insert', 'update', 'delete', 'export', 'query', 'import', 'ddl', 'dbuser'] as const;
+export const SECURITY_ACTIONS = ['login', 'login_failed', 'user', 'connection', 'settings'] as const;
+export const AUDIT_CATEGORIES = ['data', 'security'] as const;
+export type AuditAction = (typeof DATA_ACTIONS)[number] | (typeof SECURITY_ACTIONS)[number];
+
 export interface AuditEntry {
   at: number;
   username: string;
-  action: 'insert' | 'update' | 'delete' | 'export' | 'query' | 'import' | 'ddl' | 'dbuser';
+  action: AuditAction;
   connection: string;
   target: string;
   /** Identifiant de ligne ou colonnes touchées, jamais les valeurs écrites. */
@@ -253,3 +258,46 @@ export interface DbUser {
   /** Attributs propres au moteur : rôles, super-utilisateur, compte désactivé… */
   details: string;
 }
+
+/** Rôle donné à un compte externe qu'aucun groupe ne désigne ; 'none' : accès refusé. */
+export const DEFAULT_ROLES = ['none', 'reader', 'editor'] as const;
+export interface RoleMapping {
+  defaultRole: (typeof DEFAULT_ROLES)[number];
+  adminGroup: string;
+  editorGroup: string;
+  readerGroup: string;
+}
+export interface LdapSettings extends RoleMapping {
+  enabled: boolean;
+  url: string;
+  startTls: boolean;
+  tlsVerify: boolean;
+  bindDn: string;
+  baseDn: string;
+  /** `{{username}}` est remplacé par l'identifiant saisi, échappé. */
+  userFilter: string;
+  /** Facultatif, pour les annuaires sans attribut memberOf. */
+  groupBaseDn: string;
+  groupFilter: string;
+}
+export interface OidcSettings extends RoleMapping {
+  enabled: boolean;
+  /** Texte du bouton de connexion. */
+  label: string;
+  issuer: string;
+  clientId: string;
+  /** Adresse publique d'OlogicDB, d'où se déduit l'URL de retour. */
+  publicUrl: string;
+  scopes: string;
+  groupsClaim: string;
+}
+/** Vue envoyée à l'interface : les secrets n'en sortent jamais. */
+export interface AuthSettingsView {
+  ldap: LdapSettings & { hasBindPassword: boolean };
+  oidc: OidcSettings & { hasClientSecret: boolean };
+}
+export interface AuthProviders {
+  ldap: boolean;
+  oidc: { label: string } | null;
+}
+export const OIDC_CALLBACK_PATH = '/api/auth/oidc/callback';

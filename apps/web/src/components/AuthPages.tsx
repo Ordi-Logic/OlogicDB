@@ -1,7 +1,8 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { api } from '../api';
+import type { AuthProviders } from '@ologicdb/shared/model';
+import { api, ApiError } from '../api';
 import { Preferences } from './Preferences';
 import { ErrorMessage, Field } from './ui';
 
@@ -23,9 +24,19 @@ function AuthCard({ title, onSubmit, children }: { title: string; onSubmit: (dat
   );
 }
 
+/** Code d'erreur rapporté par le retour SSO ; retiré de l'adresse pour ne pas réapparaître. */
+function takeSsoError(): ApiError | null {
+  const code = new URLSearchParams(window.location.search).get('sso_error');
+  if (!code || !/^[a-z_]+$/.test(code)) return null;
+  window.history.replaceState(null, '', window.location.pathname);
+  return new ApiError(code);
+}
+
 export function LoginPage() {
   const { t } = useTranslation();
   const client = useQueryClient();
+  const [ssoError] = useState(takeSsoError);
+  const providers = useQuery({ queryKey: ['providers'], queryFn: () => api<AuthProviders>('/auth/providers'), staleTime: 0 });
   const login = useMutation({
     mutationFn: (body: object) => api('/auth/login', 'POST', body),
     onSuccess: () => client.invalidateQueries({ queryKey: ['status'] }),
@@ -34,8 +45,12 @@ export function LoginPage() {
     <AuthCard title={t('login.title')} onSubmit={(d) => login.mutate(Object.fromEntries(d))}>
       <Field label={t('login.username')}><input name="username" autoComplete="username" required autoFocus /></Field>
       <Field label={t('login.password')}><input name="password" type="password" autoComplete="current-password" required /></Field>
-      <ErrorMessage error={login.error} />
+      {providers.data?.ldap && <small>{t('login.directoryHelp')}</small>}
+      <ErrorMessage error={login.error ?? ssoError} />
       <button className="primary" disabled={login.isPending}>{t('login.submit')}</button>
+      {providers.data?.oidc && (
+        <a className="button" href="/api/auth/oidc/start">{t('login.sso', { provider: providers.data.oidc.label })}</a>
+      )}
     </AuthCard>
   );
 }

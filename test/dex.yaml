@@ -1,0 +1,30 @@
+# Fournisseur SSO jetable pour les tests d'intégration.
+issuer: http://127.0.0.1:55556/dex
+storage: { type: memory }
+web: { http: 0.0.0.0:5556 }
+oauth2: { skipApprovalScreen: true }
+staticClients:
+  - id: ologicdb
+    secret: secret-du-client-de-test
+    name: OlogicDB
+    redirectURIs: ['http://127.0.0.1:3399/api/auth/oidc/callback']
+connectors:
+  - type: ldap
+    id: ldap
+    name: Annuaire
+    config:
+      host: openldap:389
+      insecureNoSSL: true
+      bindDN: cn=admin,dc=example,dc=org
+      bindPW: Test_pass_123
+      userSearch:
+        baseDN: ou=people,dc=example,dc=org
+        username: uid
+        idAttr: uid
+        emailAttr: mail
+        nameAttr: cn
+        preferredUsernameAttr: uid
+      groupSearch:
+        baseDN: ou=groups,dc=example,dc=org
+        userMatchers: [{ userAttr: DN, groupAttr: uniqueMember }]
+        nameAttr: cn

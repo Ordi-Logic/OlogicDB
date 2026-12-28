@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createAdapter, type Adapter, type ConnectionConfig } from '@ologicdb/drivers';
 import { connectionSchema, type Connection, type ConnectionSummary } from '@ologicdb/shared';
+import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { HttpError } from '../errors';
@@ -97,22 +98,26 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   app.post('/api/connections', async (req) => {
-    await requireUser(ctx, req, 'admin');
+    const admin = await requireUser(ctx, req, 'admin');
     const connection = build(req.body, randomUUID(), null);
     await ctx.repo().saveConnection(connection);
+    await audit(ctx, admin.username, 'connection', connection.name, `create, ${connection.engine}`);
     return publicConnection(connection);
   });
 
   app.put<Id>('/api/connections/:id', async (req) => {
-    await requireUser(ctx, req, 'admin');
+    const admin = await requireUser(ctx, req, 'admin');
     const connection = build(req.body, req.params.id, await find(req.params.id));
     await ctx.repo().saveConnection(connection);
+    await audit(ctx, admin.username, 'connection', connection.name, `update, ${connection.engine}, users: ${connection.userIds.length}`);
     return publicConnection(connection);
   });
 
   app.delete<Id>('/api/connections/:id', async (req) => {
-    await requireUser(ctx, req, 'admin');
-    await ctx.repo().deleteConnection(req.params.id);
+    const admin = await requireUser(ctx, req, 'admin');
+    const connection = await find(req.params.id);
+    await ctx.repo().deleteConnection(connection.id);
+    await audit(ctx, admin.username, 'connection', connection.name, 'delete');
     return { ok: true };
   });
 

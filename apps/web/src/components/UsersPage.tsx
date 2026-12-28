@@ -22,12 +22,13 @@ export function UsersPage({ me }: { me: User }) {
       <div className="scroll">
         <table>
           <thead>
-            <tr><th>{t('users.username')}</th><th>{t('users.role')}</th><th>{t('users.active')}</th><th /></tr>
+            <tr><th>{t('users.username')}</th><th>{t('users.source')}</th><th>{t('users.role')}</th><th>{t('users.active')}</th><th /></tr>
           </thead>
           <tbody>
             {list.data?.map((u) => (
               <tr key={u.id}>
                 <td>{u.username}</td>
+                <td>{t(`users.sources.${u.source}`)}</td>
                 <td>
                   <select aria-label={t('users.role')} value={u.role} disabled={u.id === me.id} onChange={(e) => update(u.id, { role: e.target.value })}>
                     {ROLES.map((r) => <option key={r} value={r}>{t(`roles.${r}`)}</option>)}
@@ -39,7 +40,7 @@ export function UsersPage({ me }: { me: User }) {
                 <td className="actions">
                   {u.id !== me.id && (
                     <>
-                      {resetting === u.id ? (
+                      {u.source !== 'local' ? null : resetting === u.id ? (
                         <form
                           className="actions"
                           onSubmit={(e) => {

@@ -1,7 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { z } from 'zod';
 import type { Adapter, ObjectRef } from '@ologicdb/drivers';
 import {
-  browseSchema, countSchema, deleteSchema, EXPORT_MAX_ROWS, exportSchema, insertSchema, updateSchema, type AuditEntry,
+  AUDIT_CATEGORIES, browseSchema, countSchema, DATA_ACTIONS, SECURITY_ACTIONS, deleteSchema, EXPORT_MAX_ROWS, exportSchema, insertSchema, updateSchema, type AuditEntry,
 } from '@ologicdb/shared';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
@@ -93,6 +94,7 @@ export function dataRoutes(app: FastifyInstance, ctx: AppContext, { authorized, 
 
   app.get('/api/audit', async (req) => {
     await requireUser(ctx, req, 'admin');
-    return ctx.repo().listAudit(500);
+    const { category } = z.object({ category: z.enum(AUDIT_CATEGORIES).optional() }).parse(req.query);
+    return ctx.repo().listAudit(500, category && { data: DATA_ACTIONS, security: SECURITY_ACTIONS }[category]);
   });
 }

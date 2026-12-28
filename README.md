@@ -7,17 +7,19 @@ Gestion de bases de données PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, S
 Disponible :
 
 - assistant d'installation, configuration stockée dans SQLite ou MongoDB ;
-- login local, rôles (administrateur, éditeur, lecteur), accès attribué connexion par connexion ;
+- login local, LDAP / Active Directory et SSO (OpenID Connect), rôles (administrateur, éditeur, lecteur), accès attribué connexion par connexion ;
 - gestionnaire de connexions (mots de passe chiffrés), test de connexion ;
 - explorateur bases → schémas → tables/collections → colonnes, index, clés ;
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
 - éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
 - constructeur visuel : jointures, filtres, tri, agrégats ;
 - administration : bases, tables et collections, colonnes, index, vues, comptes des bases, import CSV et JSON ;
-- journal des écritures, exportations, imports, changements de structure et requêtes saisies (administrateurs) ;
+- journal des écritures, exportations, imports, changements de structure, requêtes saisies, connexions et changements de configuration (administrateurs) ;
 - interface français / anglais, thèmes clair, sombre et système.
 
-À venir : LDAP et SSO, assistant IA, application de bureau.
+À venir : assistant IA, application de bureau.
+
+**[Guide d'installation](docs/installation.md)** : Docker ou service système, HTTPS, LDAP, SSO, sauvegarde.
 
 ## Rôles
 
@@ -93,10 +95,10 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 |---|---|
 | `npm run typecheck`, `npm run lint` | contrôles statiques |
 | `npm test` | tests sans serveur externe (SQLite) |
-| `npm run test:db:up` puis `npm run test:integration` | les six moteurs, dans des conteneurs jetables |
+| `npm run test:db:up` puis `npm run test:integration` | les six moteurs, OpenLDAP et Dex, dans des conteneurs jetables (prévoir 3 Go de mémoire libre) |
 | `npm run test:db:down` | supprime ces conteneurs |
 | `npm run test:e2e` | parcours dans Chromium (`npx playwright install chromium` au préalable) |
-| `npm run test:e2e:integration` | idem, avec MongoDB (bases de test démarrées) |
+| `npm run test:e2e:integration` | idem, avec MongoDB, LDAP et SSO (conteneurs de test démarrés) |
 | `npm run build && npm start` | version de production |
 
 ## Variables d'environnement

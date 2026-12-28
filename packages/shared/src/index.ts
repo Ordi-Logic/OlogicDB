@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGGREGATES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, ROLES, THEMES } from './model';
+import { AGGREGATES, DEFAULT_ROLES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -155,3 +155,62 @@ export const adminOpSchema = z.discriminatedUnion('kind', [
 ]);
 export const adminSchema = z.object({ db: database, op: adminOpSchema, preview: z.boolean().default(false), confirm: z.string().optional() });
 export const importSchema = target.extend({ format: z.enum(['csv', 'json']), content: z.string().min(1).max(IMPORT_MAX_SIZE) });
+
+const text = (max = 512) => z.string().trim().max(max).default('');
+const roleMapping = {
+  defaultRole: z.enum(DEFAULT_ROLES).default('reader'),
+  adminGroup: text(),
+  editorGroup: text(),
+  readerGroup: text(),
+};
+type Issues = { addIssue(issue: { code: 'custom'; path: string[]; message: string }): void };
+/** Les champs ne sont exigés que lorsque le fournisseur est activé. */
+function need(ctx: Issues, valid: unknown, path: string) {
+  if (!valid) ctx.addIssue({ code: 'custom', path: [path], message: 'required' });
+}
+
+export const ldapSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    url: text(),
+    startTls: z.boolean().default(false),
+    tlsVerify: z.boolean().default(true),
+    bindDn: text(),
+    /** Absent : le mot de passe enregistré est conservé. */
+    bindPassword: z.string().max(512).optional(),
+    baseDn: text(),
+    userFilter: text().transform((v) => v || '(uid={{username}})'),
+    groupBaseDn: text(),
+    groupFilter: text().transform((v) => v || '(member={{dn}})'),
+    ...roleMapping,
+  })
+  .superRefine((c, ctx) => {
+    if (!c.enabled) return;
+    need(ctx, /^ldaps?:\/\/[^/\s]+\/?$/i.test(c.url), 'url');
+    need(ctx, c.baseDn, 'baseDn');
+    need(ctx, c.userFilter.includes('{{username}}'), 'userFilter');
+    need(ctx, !c.groupBaseDn || c.groupFilter.includes('{{dn}}') || c.groupFilter.includes('{{username}}'), 'groupFilter');
+  });
+
+export const oidcSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    label: text(60).transform((v) => v || 'SSO'),
+    issuer: text(),
+    clientId: text(),
+    clientSecret: z.string().max(512).optional(),
+    publicUrl: text().transform((v) => v.replace(/\/+$/, '')),
+    scopes: text().transform((v) => v || 'openid profile email'),
+    groupsClaim: text(100).transform((v) => v || 'groups'),
+    ...roleMapping,
+  })
+  .superRefine((c, ctx) => {
+    if (!c.enabled) return;
+    const web = /^https?:\/\/[^\s]+$/i;
+    need(ctx, web.test(c.issuer), 'issuer');
+    need(ctx, c.clientId, 'clientId');
+    need(ctx, web.test(c.publicUrl), 'publicUrl');
+  });
+
+export const authSettingsSchema = z.object({ ldap: ldapSchema, oidc: oidcSchema });
+export type AuthSettingsInput = z.input<typeof authSettingsSchema>;

@@ -8,6 +8,7 @@ const SCHEMA = `
   create table if not exists connections (id text primary key, data text not null);
   create table if not exists audit (id integer primary key autoincrement, data text not null);
   create table if not exists queries (id text primary key, user_id text not null, connection_id text not null, at integer not null, named integer not null, data text not null);
+  create table if not exists settings (key text primary key, data text not null);
   create table if not exists sessions (token_hash text primary key, user_id text not null, expires_at integer not null);
 `;
 
@@ -96,8 +97,16 @@ export function sqliteRepository(file: string): ConfigRepository {
     async addAudit(entry) {
       db.prepare('insert into audit (data) values (?)').run(JSON.stringify(entry));
     },
-    listAudit: async (limit) =>
-      (db.prepare('select data from audit order by id desc limit ?').all(limit) as { data: string }[]).map((r) => JSON.parse(r.data)),
+    listAudit: async (limit, actions) => {
+      const where = actions ? `where json_extract(data, '$.action') in (${actions.map(() => '?').join(', ')})` : '';
+      const rows = db.prepare(`select data from audit ${where} order by id desc limit ?`).all(...(actions ?? []), limit);
+      return (rows as { data: string }[]).map((r) => JSON.parse(r.data));
+    },
+
+    getSetting: async (key) => (db.prepare('select data from settings where key = ?').get(key) as { data: string } | undefined)?.data ?? null,
+    async saveSetting(key, value) {
+      db.prepare('insert into settings values (?, ?) on conflict(key) do update set data = excluded.data').run(key, value);
+    },
 
     close: async () => void db.close(),
   };

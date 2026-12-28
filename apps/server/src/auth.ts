@@ -10,7 +10,7 @@ import type { StoredUser } from './store';
 const COOKIE = 'ologicdb_session';
 const SESSION_MS = 12 * 3600 * 1000;
 
-export const publicUser = ({ passwordHash: _, ...user }: StoredUser): User => user;
+export const publicUser = ({ passwordHash: _, externalId: __, ...user }: StoredUser): User => user;
 
 export async function newLocalUser(username: string, password: string, role: Role, language: Language): Promise<StoredUser> {
   return {

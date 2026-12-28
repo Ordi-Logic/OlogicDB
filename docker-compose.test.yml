@@ -8,12 +8,15 @@ services:
     healthcheck: { test: ['CMD', 'pg_isready', '-U', 'postgres', '-h', '127.0.0.1'], interval: 2s, retries: 60 }
   mysql:
     image: mysql:8.4
+    # Réglages d'économie : tous les serveurs de test tournent en même temps.
+    command: ['--performance-schema=OFF', '--innodb-buffer-pool-size=64M']
     environment: { MYSQL_ROOT_PASSWORD: Test_pass_123 }
     ports: ['127.0.0.1:53306:3306']
     tmpfs: [/var/lib/mysql]
     healthcheck: { test: ['CMD', 'mysqladmin', 'ping', '-h', '127.0.0.1', '-pTest_pass_123'], interval: 3s, retries: 60 }
   mariadb:
     image: mariadb:11
+    command: ['--innodb-buffer-pool-size=64M']
     environment: { MARIADB_ROOT_PASSWORD: Test_pass_123 }
     ports: ['127.0.0.1:53307:3306']
     tmpfs: [/var/lib/mysql]
@@ -28,7 +31,27 @@ services:
       retries: 60
   mongodb:
     image: mongo:7
+    command: ['--wiredTigerCacheSizeGB', '0.25']
     environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: Test_pass_123 }
     ports: ['127.0.0.1:57017:27017']
     tmpfs: [/data/db]
     healthcheck: { test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping")'], interval: 3s, retries: 60 }
+  openldap:
+    image: osixia/openldap:1.5.0
+    environment: { LDAP_DOMAIN: example.org, LDAP_ADMIN_PASSWORD: Test_pass_123, LDAP_TLS_VERIFY_CLIENT: never }
+    ports: ['127.0.0.1:53389:389', '127.0.0.1:53636:636']
+    healthcheck:
+      test: ['CMD', 'ldapsearch', '-x', '-H', 'ldap://127.0.0.1', '-D', 'cn=admin,dc=example,dc=org', '-w', 'Test_pass_123', '-b', 'dc=example,dc=org', '-s', 'base']
+      interval: 3s
+      retries: 60
+  # Fournisseur OpenID Connect adossé à l'annuaire ci-dessus.
+  dex:
+    image: dexidp/dex:v2.41.1
+    command: ['dex', 'serve', '/etc/dex/config.yaml']
+    ports: ['127.0.0.1:55556:5556']
+    volumes: ['./test/dex.yaml:/etc/dex/config.yaml:ro']
+    depends_on: { openldap: { condition: service_healthy } }
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:5556/dex/.well-known/openid-configuration']
+      interval: 3s
+      retries: 60

@@ -150,7 +150,7 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect((await call('DELETE', `${base}/rows`, { ...object, key: { id: 99 } }, reader)).body.error).toBe('row_not_found');
       expect((await call('DELETE', `${base}/rows`, { ...object, key: {} }, reader)).body.error).toBe('not_editable');
 
-      const log = (await call('GET', '/api/audit', undefined, admin)).body;
+      const log = (await call('GET', '/api/audit?category=data', undefined, admin)).body;
       expect(log.map((e: { action: string }) => e.action)).toEqual(['update', 'insert']);
       expect(log[0]).toMatchObject({ username: 'lea', connection: 'Boutique', target: 'main.product', detail: '{"id":1} : label' });
       expect(JSON.stringify(log)).not.toContain('secret-value');
@@ -258,7 +258,7 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect((await run(drop, reader, { confirm: 'stock' })).status).toBe(200);
       expect(await tables()).not.toContain('stock');
 
-      const log = (await call('GET', '/api/audit', undefined, admin)).body as { action: string; target: string; detail: string }[];
+      const log = (await call('GET', '/api/audit?category=data', undefined, admin)).body as { action: string; target: string; detail: string }[];
       expect(log[0]).toMatchObject({ action: 'ddl', target: 'main.stock', detail: 'drop table "stock"' });
     });
 
@@ -279,7 +279,7 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect((await send('[{"id":24,"label":{"a":1}},{"id":25}]', 'json')).body).toEqual({ count: 2 });
       expect((await rows()).at(-2)).toEqual([24, '{"a":1}']);
 
-      const log = (await call('GET', '/api/audit', undefined, admin)).body as { action: string; detail: string }[];
+      const log = (await call('GET', '/api/audit?category=data', undefined, admin)).body as { action: string; detail: string }[];
       expect(log[0]).toMatchObject({ action: 'import', detail: 'json, 2' });
     });
 
