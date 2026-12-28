@@ -7,12 +7,15 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   const db = new Database('test-results/e2e-data/sqlite/boutique.db');
   db.exec(`create table client (id integer primary key, email text not null unique);
            create table facture (id integer primary key, client_id integer not null references client(id), montant real default 0);
-           create index ix_facture_client on facture(client_id);`);
+           create index ix_facture_client on facture(client_id);
+           insert into client values (1, 'ada@example.org');
+           with recursive n(i) as (select 1 union all select i + 1 from n where i < 120)
+             insert into facture select i, 1, i * 10 from n;`);
   db.close();
 
   const problems: string[] = [];
   page.on('pageerror', (e) => problems.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && !m.text().includes('401') && problems.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/ (401|422) /.test(m.text()) && problems.push(m.text()));
 
   await page.goto('/');
   await page.getByLabel("Jeton d'installation").fill('jeton-e2e');
@@ -37,6 +40,57 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await aside.getByRole('button', { name: 'main', exact: true }).click();
   await aside.getByRole('button', { name: 'facture', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'facture' })).toBeVisible();
+
+  // Grille : pagination, tri, filtre.
+  const grid = page.locator('.grid');
+  const bodyRows = grid.locator('tbody tr:has(td)');
+  const firstId = bodyRows.first().locator('td').nth(1);
+  await expect(page.getByText('1–50')).toBeVisible();
+  await page.getByRole('button', { name: 'Page suivante' }).click();
+  await expect(firstId).toHaveText('51');
+  await grid.getByRole('button', { name: 'montant' }).click();
+  await grid.getByRole('button', { name: /montant/ }).click();
+  await expect(firstId).toHaveText('120');
+  await page.getByRole('button', { name: '+ Filtre' }).click();
+  await page.getByLabel('Colonne').selectOption('montant');
+  await page.getByLabel('Opérateur').selectOption('lte');
+  await page.getByLabel('Valeur', { exact: true }).fill('30');
+  await page.getByRole('button', { name: 'Appliquer les filtres' }).click();
+  await expect(bodyRows).toHaveCount(3);
+  await page.getByRole('button', { name: 'Compter' }).click();
+  await expect(page.getByText('3 au total')).toBeVisible();
+
+  // Ajout, modification, suppression.
+  await page.getByRole('button', { name: 'Ajouter une ligne' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('client_id (INTEGER)').fill('999');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('FOREIGN KEY');
+  await dialog.getByLabel('client_id (INTEGER)').fill('1');
+  await dialog.getByLabel('montant (REAL)').fill('5');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(dialog).toBeHidden();
+  await expect(bodyRows).toHaveCount(4);
+  await page.getByRole('button', { name: 'Modifier 4' }).click();
+  await dialog.getByLabel('montant (REAL)').fill('7.5');
+  await dialog.getByRole('button', { name: 'Enregistrer' }).click();
+  await expect(grid.getByRole('cell', { name: '7.5' })).toBeVisible();
+  page.once('dialog', (d) => void d.accept());
+  await page.getByRole('button', { name: 'Supprimer 4' }).click();
+  await expect(bodyRows).toHaveCount(3);
+
+  const downloaded = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Exporter en CSV' }).click();
+  expect((await downloaded).suggestedFilename()).toBe('facture.csv');
+  await page.screenshot({ path: 'test-results/donnees.png' });
+
+  // Le filtre survit à un changement d'onglet.
+  await page.getByRole('button', { name: 'Journal' }).click();
+  await expect(page.getByRole('cell', { name: 'Suppression' })).toBeVisible();
+  await page.locator('.tabs').getByRole('button', { name: 'facture', exact: true }).click();
+  await expect(bodyRows).toHaveCount(3);
+
+  await page.getByRole('button', { name: 'Structure', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'ix_facture_client' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'client (id)' })).toBeVisible();
   await aside.getByRole('button', { name: 'Déplier facture' }).click();

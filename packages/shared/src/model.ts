@@ -69,3 +69,42 @@ export interface ObjectDescription {
   /** Colonnes déduites d'un échantillon de documents (MongoDB). */
   sampled?: number;
 }
+
+export const FILTER_OPS = ['eq', 'neq', 'lt', 'lte', 'gt', 'gte', 'contains', 'startsWith', 'isNull', 'notNull'] as const;
+export type FilterOp = (typeof FILTER_OPS)[number];
+export interface Filter {
+  column: string;
+  op: FilterOp;
+  value?: string;
+}
+export interface Sort {
+  column: string;
+  dir: 'asc' | 'desc';
+}
+export const PAGE_SIZES = [50, 100, 500] as const;
+export const EXPORT_MAX_ROWS = 100_000;
+
+export type Scalar = string | number | boolean | null;
+export type Values = Record<string, Scalar>;
+/** Valeur non modifiable dans la grille : binaire (taille en octets) ou texte trop long (aperçu). */
+export type Cell = Scalar | { binary: number } | { truncated: string };
+
+export interface DataPage {
+  columns: { name: string; type: string; readOnly: boolean }[];
+  rows: Cell[][];
+  /** Identifiant de chaque ligne, à renvoyer tel quel pour la modifier ; null si elle ne peut pas l'être. */
+  rowKeys: (Values | null)[];
+  hasMore: boolean;
+  /** MongoDB : documents en Extended JSON, null si trop volumineux pour être modifiés. */
+  documents?: (string | null)[];
+}
+
+export interface AuditEntry {
+  at: number;
+  username: string;
+  action: 'insert' | 'update' | 'delete' | 'export';
+  connection: string;
+  target: string;
+  /** Identifiant de ligne ou colonnes touchées, jamais les valeurs écrites. */
+  detail: string;
+}

@@ -1,0 +1,97 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { Adapter, ObjectRef } from '@ologicdb/drivers';
+import {
+  browseSchema, countSchema, deleteSchema, EXPORT_MAX_ROWS, exportSchema, insertSchema, updateSchema, type AuditEntry,
+} from '@ologicdb/shared';
+import { requireUser } from '../auth';
+import type { AppContext } from '../context';
+import { toCsv, toDataPage, toJson } from '../encode';
+import { HttpError } from '../errors';
+import { remote } from '../remote';
+import type { StoredConnection, StoredUser } from '../store';
+
+type Id = { Params: { id: string } };
+
+interface Connections {
+  authorized(req: FastifyRequest<Id>, user: StoredUser): Promise<StoredConnection>;
+  open(connection: StoredConnection, timeoutMs?: number): Adapter;
+}
+
+const ref = ({ db, schema, name }: { db: string; schema?: string; name: string }): ObjectRef => ({ database: db, schema, name });
+const path = ({ db, schema, name }: { db: string; schema?: string; name: string }) => [db, schema, name].filter(Boolean).join('.');
+
+export function dataRoutes(app: FastifyInstance, ctx: AppContext, { authorized, open }: Connections) {
+  const BASE = '/api/connections/:id';
+  const large = { bodyLimit: 8 * 1024 * 1024 };
+
+  async function audit(user: StoredUser, connection: StoredConnection, action: AuditEntry['action'], target: string, detail: string) {
+    await ctx.repo().addAudit({ at: Date.now(), username: user.username, action, connection: connection.name, target, detail: detail.slice(0, 500) });
+  }
+
+  async function access(req: FastifyRequest<Id>, timeoutMs?: number) {
+    const user = await requireUser(ctx, req);
+    const connection = await authorized(req, user);
+    return { user, connection, adapter: open(connection, timeoutMs) };
+  }
+
+  /** Les lecteurs consultent et exportent, ils n'écrivent pas. */
+  async function writer(req: FastifyRequest<Id>) {
+    const result = await access(req);
+    if (result.user.role === 'reader') throw new HttpError(403, 'forbidden');
+    return result;
+  }
+
+  app.post<Id>(`${BASE}/browse`, async (req) => {
+    const { adapter } = await access(req);
+    const query = browseSchema.parse(req.body);
+    return remote(async () => toDataPage(await adapter.browse(ref(query), query)));
+  });
+
+  app.post<Id>(`${BASE}/count`, async (req) => {
+    const { adapter } = await access(req);
+    const query = countSchema.parse(req.body);
+    return remote(async () => ({ count: await adapter.count(ref(query), query.filters) }));
+  });
+
+  app.post<Id>(`${BASE}/export`, async (req, reply) => {
+    const { user, connection, adapter } = await access(req, 60_000);
+    const query = exportSchema.parse(req.body);
+    const page = await remote(() => adapter.browse(ref(query), { ...query, limit: EXPORT_MAX_ROWS, offset: 0 }));
+    await audit(user, connection, 'export', path(query), `${query.format}, ${page.rows.length}`);
+    reply
+      .header('content-type', query.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8')
+      .header('content-disposition', 'attachment')
+      .header('x-ologicdb-truncated', page.hasMore ? '1' : '0');
+    return query.format === 'csv' ? toCsv(page) : toJson(page);
+  });
+
+  app.post<Id>(`${BASE}/rows`, large, async (req) => {
+    const { user, connection, adapter } = await writer(req);
+    const input = insertSchema.parse(req.body);
+    await remote(() => adapter.insert(ref(input), input));
+    await audit(user, connection, 'insert', path(input), Object.keys(input.values ?? {}).join(', '));
+    return { ok: true };
+  });
+
+  app.patch<Id>(`${BASE}/rows`, large, async (req) => {
+    const { user, connection, adapter } = await writer(req);
+    const input = updateSchema.parse(req.body);
+    await remote(() => adapter.update(ref(input), input));
+    const changed = Object.keys(input.values ?? {}).join(', ');
+    await audit(user, connection, 'update', path(input), `${JSON.stringify(input.key)}${changed && ` : ${changed}`}`);
+    return { ok: true };
+  });
+
+  app.delete<Id>(`${BASE}/rows`, async (req) => {
+    const { user, connection, adapter } = await writer(req);
+    const input = deleteSchema.parse(req.body);
+    await remote(() => adapter.remove(ref(input), input.key));
+    await audit(user, connection, 'delete', path(input), JSON.stringify(input.key));
+    return { ok: true };
+  });
+
+  app.get('/api/audit', async (req) => {
+    await requireUser(ctx, req, 'admin');
+    return ctx.repo().listAudit(500);
+  });
+}

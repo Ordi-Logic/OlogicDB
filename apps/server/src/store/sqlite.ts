@@ -6,6 +6,7 @@ import { DuplicateError, usernameKey, type ConfigRepository, type Session, type 
 const SCHEMA = `
   create table if not exists users (id text primary key, username_key text not null unique, data text not null);
   create table if not exists connections (id text primary key, data text not null);
+  create table if not exists audit (id integer primary key autoincrement, data text not null);
   create table if not exists sessions (token_hash text primary key, user_id text not null, expires_at integer not null);
 `;
 
@@ -74,6 +75,12 @@ export function sqliteRepository(file: string): ConfigRepository {
     async deleteUserSessions(userId, except = '') {
       db.prepare('delete from sessions where user_id = ? and token_hash <> ?').run(userId, except);
     },
+
+    async addAudit(entry) {
+      db.prepare('insert into audit (data) values (?)').run(JSON.stringify(entry));
+    },
+    listAudit: async (limit) =>
+      (db.prepare('select data from audit order by id desc limit ?').all(limit) as { data: string }[]).map((r) => JSON.parse(r.data)),
 
     close: async () => void db.close(),
   };

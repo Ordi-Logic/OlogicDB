@@ -10,9 +10,30 @@ Disponible :
 - login local, rôles (administrateur, éditeur, lecteur), accès attribué connexion par connexion ;
 - gestionnaire de connexions (mots de passe chiffrés), test de connexion ;
 - explorateur bases → schémas → tables/collections → colonnes, index, clés ;
+- navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
+- journal des écritures et des exportations (administrateurs) ;
 - interface français / anglais, thèmes clair, sombre et système.
 
-À venir : navigation et édition des données, requêtes manuelles et constructeur visuel, administration, LDAP et SSO, assistant IA, application de bureau. Les rôles éditeur et lecteur ont donc pour l'instant les mêmes droits : consulter la structure des connexions attribuées.
+À venir : requêtes manuelles et constructeur visuel, administration (tables, index, utilisateurs des bases, import), LDAP et SSO, assistant IA, application de bureau.
+
+## Rôles
+
+| Rôle | Droits sur les connexions attribuées |
+|---|---|
+| Lecteur | consulter et exporter |
+| Éditeur | en plus, ajouter, modifier et supprimer des données |
+| Administrateur | tout, sur toutes les connexions, plus la gestion des comptes et le journal |
+
+Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base elle-même, donnez à la connexion un compte aux droits limités.
+
+## Limites de l'édition
+
+- Une ligne n'est modifiable que si la table a une clé primaire ou une contrainte d'unicité sur des colonnes non nulles.
+- Les vues sont en lecture seule.
+- Les colonnes binaires et géométriques, ainsi que les textes de plus de 20 000 caractères, ne sont pas modifiables.
+- MongoDB : dans un champ modifié, la distinction entre entier et réel suit la saisie (les champs non modifiés conservent leur type).
+- En SQL, une modification remplace les colonnes saisies même si quelqu'un d'autre les a changées entre-temps ; MongoDB signale le conflit.
+- Un export est limité à 100 000 lignes.
 
 ## Démarrer avec Docker
 
@@ -40,7 +61,8 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 | `npm test` | tests sans serveur externe (SQLite) |
 | `npm run test:db:up` puis `npm run test:integration` | les six moteurs, dans des conteneurs jetables |
 | `npm run test:db:down` | supprime ces conteneurs |
-| `npm run test:e2e` | parcours complet dans Chromium (`npx playwright install chromium` au préalable) |
+| `npm run test:e2e` | parcours dans Chromium (`npx playwright install chromium` au préalable) |
+| `npm run test:e2e:integration` | idem, avec MongoDB (bases de test démarrées) |
 | `npm run build && npm start` | version de production |
 
 ## Variables d'environnement

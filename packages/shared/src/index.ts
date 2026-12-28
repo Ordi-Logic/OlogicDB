@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ENGINES, LANGUAGES, ROLES, THEMES } from './model';
+import { ENGINES, FILTER_OPS, LANGUAGES, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -53,3 +53,24 @@ export interface Connection extends ConnectionData {
   id: string;
   hasPassword: boolean;
 }
+
+const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+const values = z.record(z.string(), scalar);
+const target = z.object({ db: z.string().min(1), schema: z.string().optional(), name: z.string().min(1) });
+const filters = z
+  .array(z.object({ column: z.string().min(1), op: z.enum(FILTER_OPS), value: z.string().max(10_000).optional() }))
+  .max(20)
+  .default([]);
+const sort = z.array(z.object({ column: z.string().min(1), dir: z.enum(['asc', 'desc']) })).max(5).default([]);
+
+export const browseSchema = target.extend({
+  filters,
+  sort,
+  limit: z.number().int().min(1).max(500).default(50),
+  offset: z.number().int().min(0).default(0),
+});
+export const countSchema = target.extend({ filters });
+export const exportSchema = target.extend({ filters, sort, format: z.enum(['csv', 'json']) });
+export const insertSchema = target.extend({ values: values.optional(), document: z.string().optional() });
+export const updateSchema = insertSchema.extend({ key: values, original: z.string().optional() });
+export const deleteSchema = target.extend({ key: values });

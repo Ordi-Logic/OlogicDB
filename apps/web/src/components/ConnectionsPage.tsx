@@ -30,6 +30,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
     mutationFn: () => api(connection ? `/connections/${connection.id}` : '/connections', connection ? 'PUT' : 'POST', body),
     onSuccess: async () => {
       client.removeQueries({ queryKey: ['tree'] });
+      client.removeQueries({ queryKey: ['data'] });
       await client.invalidateQueries({ queryKey: ['connections'] });
       onDone();
     },

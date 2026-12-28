@@ -131,6 +131,49 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect((await call('PUT', base, input, reader)).status).toBe(403);
     });
 
+    it('réserve les écritures aux éditeurs et les journalise', async () => {
+      const base = `/api/connections/${connectionId}`;
+      const object = { db: 'main', name: 'product' };
+      const browse = async (cookie: string) => (await call('POST', `${base}/browse`, object, cookie)).body;
+
+      expect((await call('POST', `${base}/rows`, { ...object, values: { label: 'x' } }, reader)).status).toBe(403);
+      expect((await call('PATCH', `${base}/rows`, { ...object, key: { id: 1 }, values: { label: 'y' } }, reader)).status).toBe(403);
+      expect((await call('DELETE', `${base}/rows`, { ...object, key: { id: 1 } }, reader)).status).toBe(403);
+      expect((await call('GET', '/api/audit', undefined, reader)).status).toBe(403);
+
+      expect((await call('POST', `${base}/rows`, { ...object, values: { id: 1, label: '=HYPERLINK("x")' } }, admin)).status).toBe(200);
+      expect((await browse(reader)).rows).toEqual([[1, '=HYPERLINK("x")']]);
+      expect((await call('POST', `${base}/count`, object, reader)).body).toEqual({ count: 1 });
+
+      await call('PATCH', `/api/users/${readerId}`, { role: 'editor' }, admin);
+      expect((await call('PATCH', `${base}/rows`, { ...object, key: { id: 1 }, values: { label: 'secret-value' } }, reader)).status).toBe(200);
+      expect((await call('DELETE', `${base}/rows`, { ...object, key: { id: 99 } }, reader)).body.error).toBe('row_not_found');
+      expect((await call('DELETE', `${base}/rows`, { ...object, key: {} }, reader)).body.error).toBe('not_editable');
+
+      const log = (await call('GET', '/api/audit', undefined, admin)).body;
+      expect(log.map((e: { action: string }) => e.action)).toEqual(['update', 'insert']);
+      expect(log[0]).toMatchObject({ username: 'lea', connection: 'Boutique', target: 'main.product', detail: '{"id":1} : label' });
+      expect(JSON.stringify(log)).not.toContain('secret-value');
+    });
+
+    it('exporte en CSV sans formule exécutable, et en JSON', async () => {
+      const base = `/api/connections/${connectionId}`;
+      await call('PATCH', `${base}/rows`, { db: 'main', name: 'product', key: { id: 1 }, values: { label: '=1+1, "a"' } }, admin);
+      const download = (format: string) =>
+        app.inject({ method: 'POST', url: `${base}/export`, payload: { db: 'main', name: 'product', format }, headers: { 'x-ologicdb': '1', cookie: reader } });
+      const csv = await download('csv');
+      expect(csv.headers['content-disposition']).toBe('attachment');
+      expect(csv.body).toBe('\uFEFFid,label\r\n1,"\'=1+1, ""a"""\r\n');
+      expect((await download('json')).json()).toEqual([{ id: 1, label: '=1+1, "a"' }]);
+    });
+
+    it('n’ouvre pas les données d’une connexion non attribuée', async () => {
+      const other = (await call('POST', '/api/connections', { name: 'Autre', engine: 'sqlite', file: 'shop.db' }, admin)).body.id;
+      const res = await call('POST', `/api/connections/${other}/browse`, { db: 'main', name: 'product' }, reader);
+      expect(res.status).toBe(404);
+      await call('DELETE', `/api/connections/${other}`, undefined, admin);
+    });
+
     it('conserve la configuration après redémarrage', async () => {
       const reopened = await openStore(dataDir, readBootstrap(dataDir, vault)!);
       expect((await reopened.listUsers()).map((u) => u.username)).toEqual(['lea', 'root']);

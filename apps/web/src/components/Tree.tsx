@@ -11,6 +11,7 @@ export interface ObjectTarget {
   database: string;
   schema?: string;
   name: string;
+  kind: DbObject['kind'];
 }
 
 export const params = (o: Record<string, string | undefined>) =>
@@ -99,7 +100,7 @@ export function Tree({ connections, onOpen }: { connections: ConnectionSummary[]
         queryKey={['tree', c.id, 'objects', database, schema]}
         queryFn={() => api<DbObject[]>(`/connections/${c.id}/objects?${params({ db: database, schema })}`)}
         render={(o) => {
-          const target = { connectionId: c.id, connectionName: c.name, database, schema, name: o.name };
+          const target = { connectionId: c.id, connectionName: c.name, database, schema, name: o.name, kind: o.kind };
           return (
             <Node
               key={o.name}

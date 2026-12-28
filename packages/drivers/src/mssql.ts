@@ -1,11 +1,121 @@
 import sql from 'mssql';
-import type { ColumnInfo, KeyInfo } from '@ologicdb/shared';
+import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig } from './types';
+import { sqlData, type Dialect, type Exec, type Param } from './sql';
+import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
+
+const quote = (id: string) => `[${id.replaceAll(']', ']]')}]`;
+const base = (type: string) => type.split('(')[0]!;
+const READ_ONLY = ['binary', 'varbinary', 'image', 'timestamp', 'rowversion', 'geography', 'geometry', 'hierarchyid', 'sql_variant'];
+
+/** Conversion en texte côté serveur : le pilote perdrait la précision des décimaux et des dates. */
+function selectAs({ name, type }: { name: string; type: string }): string {
+  const id = quote(name);
+  const t = base(type);
+  if (['binary', 'varbinary', 'image', 'timestamp', 'rowversion'].includes(t)) return id;
+  if (['geography', 'geometry', 'hierarchyid'].includes(t)) return `${id}.ToString()`;
+  const style = { float: 3, real: 3, money: 2, smallmoney: 2, date: 23, time: 121, datetime: 121, datetime2: 121, smalldatetime: 121, datetimeoffset: 121 }[t];
+  return `convert(nvarchar(max), ${id}${style === undefined ? '' : `, ${style}`})`;
+}
+
+const dialect: Dialect = {
+  quote,
+  param: (n) => `@p${n}`,
+  table: ({ schema = 'dbo', name }) => `${quote(schema)}.${quote(name)}`,
+  like: (column, param) => `convert(nvarchar(max), ${column}) like ${param} escape '\\'`,
+  likeSpecials: /[\\%_[]/g,
+  select: selectAs,
+  decode: (value, c) => {
+    if (Buffer.isBuffer(value)) return value;
+    if (['tinyint', 'smallint', 'int'].includes(c.type)) return Number(value);
+    if (c.type === 'bit') return value === '1';
+    return value as string;
+  },
+  readOnly: (c) => READ_ONLY.includes(base(c.type)),
+  paginate: (order, limit, offset) => ` order by ${order || '(select null)'} offset ${offset} rows fetch next ${limit} rows only`,
+  insertDefaults: (table) => `insert into ${table} default values`,
+};
+
+async function describeWith(exec: Exec, { schema = 'dbo', name }: ObjectRef): Promise<ObjectDescription> {
+  const q = async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[];
+  const [object] = await q<{ id: number }>(
+    "select object_id as id from sys.objects where schema_id = schema_id(@p1) and name = @p2 and type in ('U','V')",
+    [schema, name],
+  );
+  if (!object) throw new NotFoundError(name);
+  const id = [object.id];
+
+  const raw = await q<{ name: string; type: string; len: number; prec: number; scale: number; nullable: boolean; def: string | null; pk: number }>(
+    `select c.name, t.name as type, c.max_length as len, c.precision as prec, c.scale, c.is_nullable as nullable,
+            d.definition as def,
+            case when exists(select 1 from sys.indexes i join sys.index_columns ic
+                    on ic.object_id = i.object_id and ic.index_id = i.index_id
+                  where i.object_id = c.object_id and i.is_primary_key = 1 and ic.column_id = c.column_id) then 1 else 0 end as pk
+       from sys.columns c join sys.types t on t.user_type_id = c.user_type_id
+       left join sys.default_constraints d on d.object_id = c.default_object_id
+      where c.object_id = @p1 order by c.column_id`,
+    id,
+  );
+  const columns: ColumnInfo[] = raw.map((c) => ({
+    name: c.name,
+    type: formatType(c.type, c.len, c.prec, c.scale),
+    nullable: c.nullable,
+    default: c.def,
+    primaryKey: c.pk === 1,
+  }));
+
+  const indexRows = await q<{ name: string; col: string; unique: boolean; primary: boolean }>(
+    `select i.name, c.name as col, i.is_unique as [unique], i.is_primary_key as [primary]
+       from sys.indexes i
+       join sys.index_columns ic on ic.object_id = i.object_id and ic.index_id = i.index_id and ic.is_included_column = 0
+       join sys.columns c on c.object_id = ic.object_id and c.column_id = ic.column_id
+      where i.object_id = @p1 and i.name is not null order by i.name, ic.key_ordinal`,
+    id,
+  );
+  const indexes = groupBy(
+    indexRows,
+    (r) => r.name,
+    (r) => ({ name: r.name, columns: [] as string[], unique: r.unique, primary: r.primary }),
+    (acc, r) => acc.columns.push(r.col),
+  );
+
+  const keyRows = await q<{ name: string; kind: KeyInfo['kind']; col: string | null; refTable: string | null; refColumn: string | null }>(
+    `select k.name, case k.type when 'PK' then 'primary' else 'unique' end as kind, c.name as col,
+            cast(null as sysname) as refTable, cast(null as sysname) as refColumn, ic.key_ordinal as o
+       from sys.key_constraints k
+       join sys.index_columns ic on ic.object_id = k.parent_object_id and ic.index_id = k.unique_index_id
+       join sys.columns c on c.object_id = ic.object_id and c.column_id = ic.column_id
+      where k.parent_object_id = @p1
+     union all
+     select f.name, 'foreign', c.name, object_schema_name(f.referenced_object_id) + '.' + object_name(f.referenced_object_id),
+            rc.name, fc.constraint_column_id
+       from sys.foreign_keys f
+       join sys.foreign_key_columns fc on fc.constraint_object_id = f.object_id
+       join sys.columns c on c.object_id = fc.parent_object_id and c.column_id = fc.parent_column_id
+       join sys.columns rc on rc.object_id = fc.referenced_object_id and rc.column_id = fc.referenced_column_id
+      where f.parent_object_id = @p1
+     union all
+     select ck.name, 'check', c.name, null, null, 1
+       from sys.check_constraints ck
+       left join sys.columns c on c.object_id = ck.parent_object_id and c.column_id = ck.parent_column_id
+      where ck.parent_object_id = @p1
+     order by 1, o`,
+    id,
+  );
+  const keys = groupBy<(typeof keyRows)[number], KeyInfo>(
+    keyRows,
+    (r) => r.name,
+    (r) => ({ name: r.name, kind: r.kind, columns: [], ...(r.refTable ? { refTable: r.refTable, refColumns: [] } : {}) }),
+    (acc, r) => {
+      if (r.col) acc.columns.push(r.col);
+      if (r.refColumn) acc.refColumns?.push(r.refColumn);
+    },
+  );
+  return { columns, indexes, keys };
+}
 
 export function mssql(config: ConnectionConfig): Adapter {
-  type Query = <R>(text: string, params?: Record<string, string | number>) => Promise<R[]>;
-  async function run<T>(database: string, fn: (q: Query) => Promise<T>): Promise<T> {
+  async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
     const pool = new sql.ConnectionPool({
       server: config.host,
       port: config.port ?? 1433,
@@ -13,24 +123,34 @@ export function mssql(config: ConnectionConfig): Adapter {
       password: config.password,
       database: database || config.database || 'master',
       connectionTimeout: TIMEOUT_MS,
-      requestTimeout: TIMEOUT_MS,
+      requestTimeout: config.timeoutMs ?? TIMEOUT_MS,
       options: { encrypt: config.tls, trustServerCertificate: !config.tlsVerify },
       pool: { max: 1 },
     });
     pool.on('error', () => {});
     await pool.connect();
     try {
-      return await fn(async <R>(text: string, params: Record<string, string | number> = {}) => {
+      return await fn(async (text, params = []) => {
         const request = pool.request();
-        for (const [k, v] of Object.entries(params)) request.input(k, v);
-        return (await request.query(text)).recordset as unknown as R[];
+        params.forEach((value, i) => request.input(`p${i + 1}`, value));
+        // rowsAffected inclurait les lignes touchées par d'éventuels déclencheurs.
+        const write = /^(update|delete) /.test(text);
+        const result = await request.query(write ? `${text}; select @@rowcount as n` : text);
+        const rows = (result.recordset ?? []) as unknown as Record<string, unknown>[];
+        return write ? { rows: [], affected: Number(rows[0]?.n) } : { rows, affected: 0 };
       });
     } finally {
       await pool.close().catch(() => {});
     }
   }
 
+  function run<T>(database: string, fn: (q: <R>(sql: string, params?: Param[]) => Promise<R[]>) => Promise<T>) {
+    return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
+  }
+
   return {
+    ...sqlData({ dialect, session, describe: describeWith }),
+
     test: () => run('', async (q) => (await q<{ v: string }>("select cast(serverproperty('ProductVersion') as nvarchar(64)) as v"))[0]!.v),
 
     listDatabases: () => run('', async (q) => (await q<{ n: string }>('select name as n from sys.databases where state = 0 order by 1')).map((r) => r.n)),
@@ -46,88 +166,12 @@ export function mssql(config: ConnectionConfig): Adapter {
       run(database, (q) =>
         q(
           `select o.name, case when o.type = 'V' then 'view' else 'table' end as kind
-             from sys.objects o where o.schema_id = schema_id(@schema) and o.type in ('U','V') order by 1`,
-          { schema },
+             from sys.objects o where o.schema_id = schema_id(@p1) and o.type in ('U','V') order by 1`,
+          [schema],
         ),
       ),
 
-    describe: ({ database, schema = 'dbo', name }) =>
-      run(database, async (q) => {
-        const [object] = await q<{ id: number }>(
-          "select object_id as id from sys.objects where schema_id = schema_id(@schema) and name = @name and type in ('U','V')",
-          { schema, name },
-        );
-        if (!object) throw new NotFoundError(name);
-        const id = { id: object.id };
-
-        const raw = await q<{ name: string; type: string; len: number; prec: number; scale: number; nullable: boolean; def: string | null; pk: number }>(
-          `select c.name, t.name as type, c.max_length as len, c.precision as prec, c.scale, c.is_nullable as nullable,
-                  d.definition as def,
-                  case when exists(select 1 from sys.indexes i join sys.index_columns ic
-                          on ic.object_id = i.object_id and ic.index_id = i.index_id
-                        where i.object_id = c.object_id and i.is_primary_key = 1 and ic.column_id = c.column_id) then 1 else 0 end as pk
-             from sys.columns c join sys.types t on t.user_type_id = c.user_type_id
-             left join sys.default_constraints d on d.object_id = c.default_object_id
-            where c.object_id = @id order by c.column_id`,
-          id,
-        );
-        const columns: ColumnInfo[] = raw.map((c) => ({
-          name: c.name,
-          type: formatType(c.type, c.len, c.prec, c.scale),
-          nullable: c.nullable,
-          default: c.def,
-          primaryKey: c.pk === 1,
-        }));
-
-        const indexRows = await q<{ name: string; col: string; unique: boolean; primary: boolean }>(
-          `select i.name, c.name as col, i.is_unique as [unique], i.is_primary_key as [primary]
-             from sys.indexes i
-             join sys.index_columns ic on ic.object_id = i.object_id and ic.index_id = i.index_id and ic.is_included_column = 0
-             join sys.columns c on c.object_id = ic.object_id and c.column_id = ic.column_id
-            where i.object_id = @id and i.name is not null order by i.name, ic.key_ordinal`,
-          id,
-        );
-        const indexes = groupBy(
-          indexRows,
-          (r) => r.name,
-          (r) => ({ name: r.name, columns: [] as string[], unique: r.unique, primary: r.primary }),
-          (acc, r) => acc.columns.push(r.col),
-        );
-
-        const keyRows = await q<{ name: string; kind: KeyInfo['kind']; col: string | null; refTable: string | null; refColumn: string | null }>(
-          `select k.name, case k.type when 'PK' then 'primary' else 'unique' end as kind, c.name as col,
-                  cast(null as sysname) as refTable, cast(null as sysname) as refColumn, ic.key_ordinal as o
-             from sys.key_constraints k
-             join sys.index_columns ic on ic.object_id = k.parent_object_id and ic.index_id = k.unique_index_id
-             join sys.columns c on c.object_id = ic.object_id and c.column_id = ic.column_id
-            where k.parent_object_id = @id
-           union all
-           select f.name, 'foreign', c.name, object_schema_name(f.referenced_object_id) + '.' + object_name(f.referenced_object_id),
-                  rc.name, fc.constraint_column_id
-             from sys.foreign_keys f
-             join sys.foreign_key_columns fc on fc.constraint_object_id = f.object_id
-             join sys.columns c on c.object_id = fc.parent_object_id and c.column_id = fc.parent_column_id
-             join sys.columns rc on rc.object_id = fc.referenced_object_id and rc.column_id = fc.referenced_column_id
-            where f.parent_object_id = @id
-           union all
-           select ck.name, 'check', c.name, null, null, 1
-             from sys.check_constraints ck
-             left join sys.columns c on c.object_id = ck.parent_object_id and c.column_id = ck.parent_column_id
-            where ck.parent_object_id = @id
-           order by 1, o`,
-          id,
-        );
-        const keys = groupBy<(typeof keyRows)[number], KeyInfo>(
-          keyRows,
-          (r) => r.name,
-          (r) => ({ name: r.name, kind: r.kind, columns: [], ...(r.refTable ? { refTable: r.refTable, refColumns: [] } : {}) }),
-          (acc, r) => {
-            if (r.col) acc.columns.push(r.col);
-            if (r.refColumn) acc.refColumns?.push(r.refColumn);
-          },
-        );
-        return { columns, indexes, keys };
-      }),
+    describe: (ref) => session(ref.database, false, (exec) => describeWith(exec, ref)),
   };
 }
 

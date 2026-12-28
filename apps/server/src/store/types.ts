@@ -1,4 +1,4 @@
-import type { ConnectionData, User } from '@ologicdb/shared';
+import type { AuditEntry, ConnectionData, User } from '@ologicdb/shared';
 
 export interface StoredUser extends User {
   passwordHash: string | null;
@@ -36,6 +36,10 @@ export interface ConfigRepository {
   getSession(tokenHash: string): Promise<Session | null>;
   deleteSession(tokenHash: string): Promise<void>;
   deleteUserSessions(userId: string, exceptTokenHash?: string): Promise<void>;
+
+  addAudit(entry: AuditEntry): Promise<void>;
+  /** Les plus récentes d'abord. */
+  listAudit(limit: number): Promise<AuditEntry[]>;
 
   close(): Promise<void>;
 }

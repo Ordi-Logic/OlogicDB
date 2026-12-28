@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { createAdapter, NotFoundError, type Adapter, type ConnectionConfig } from '@ologicdb/drivers';
+import { createAdapter, type Adapter, type ConnectionConfig } from '@ologicdb/drivers';
 import { connectionSchema, type Connection, type ConnectionSummary } from '@ologicdb/shared';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { HttpError } from '../errors';
+import { remote } from '../remote';
 import { resolveSqlitePath } from '../sqlitePath';
 import type { StoredConnection, StoredUser } from '../store';
+import { dataRoutes } from './data';
 
 const publicConnection = ({ passwordEnc, ...c }: StoredConnection): Connection => ({ ...c, hasPassword: !!passwordEnc });
 const summary = ({ id, name, engine }: StoredConnection): ConnectionSummary => ({ id, name, engine });
@@ -36,34 +38,25 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     return { ...data, id, passwordEnc };
   }
 
-  function open(c: StoredConnection): Adapter {
+  function open(c: StoredConnection, timeoutMs?: number): Adapter {
     const config: ConnectionConfig = {
       ...c,
+      timeoutMs,
       password: c.passwordEnc ? ctx.vault.decrypt(c.passwordEnc, c.id) : '',
       file: c.engine === 'sqlite' ? resolveSqlitePath(c.file, ctx.env.sqliteDirs, ctx.env.dataDir) : '',
     };
     return createAdapter(config);
   }
 
-  /** Les erreurs du moteur distant sont renvoyées telles quelles à l'utilisateur. */
-  async function remote<T>(fn: () => Promise<T>): Promise<T> {
-    try {
-      return await fn();
-    } catch (err) {
-      if (err instanceof HttpError) throw err;
-      if (err instanceof NotFoundError) throw new HttpError(404, 'not_found');
-      const e = err as Error & { errors?: Error[] };
-      throw new HttpError(502, 'database_error', e.message || e.errors?.[0]?.message);
-    }
-  }
-
-  async function explore(req: FastifyRequest<Id>): Promise<Adapter> {
-    const user = await requireUser(ctx, req);
+  /** Connexion demandée, si l'utilisateur y a droit. */
+  async function authorized(req: FastifyRequest<Id>, user: StoredUser): Promise<StoredConnection> {
     const connection = await ctx.repo().getConnection(req.params.id);
     // Même réponse pour « inexistante » et « non autorisée ».
     if (!connection || !canAccess(user, connection)) throw new HttpError(404, 'not_found');
-    return open(connection);
+    return connection;
   }
+
+  const explore = async (req: FastifyRequest<Id>) => open(await authorized(req, await requireUser(ctx, req)));
 
   app.get('/api/connections', async (req) => {
     const user = await requireUser(ctx, req);
@@ -100,6 +93,8 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   });
 
   const query = z.object({ db: z.string().min(1), schema: z.string().optional(), name: z.string().optional() });
+
+  dataRoutes(app, ctx, { authorized, open });
 
   app.get<Id>('/api/connections/:id/databases', async (req) => {
     const adapter = await explore(req);

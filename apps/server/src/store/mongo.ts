@@ -1,3 +1,4 @@
+import type { AuditEntry } from '@ologicdb/shared';
 import { MongoClient } from 'mongodb';
 import { DuplicateError, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredUser } from './types';
 
@@ -21,6 +22,7 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
   const users = db.collection<UserDoc>('users');
   const connections = db.collection<ConnectionDoc>('connections');
   const sessions = db.collection<SessionDoc>('sessions');
+  const audit = db.collection<AuditEntry>('audit');
 
   return {
     listUsers: async () => (await users.find().sort({ usernameKey: 1 }).toArray()).map(toUser),
@@ -76,6 +78,12 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     async deleteUserSessions(userId, except = '') {
       await sessions.deleteMany({ userId, _id: { $ne: except } });
     },
+
+    async addAudit(entry) {
+      await audit.insertOne({ ...entry });
+    },
+    listAudit: (limit) =>
+      audit.find({}, { projection: { _id: 0 } }).sort({ at: -1, _id: -1 }).limit(limit).toArray(),
 
     close: () => client.close(),
   };

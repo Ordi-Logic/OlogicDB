@@ -1,5 +1,6 @@
 import { MongoClient, type Document } from 'mongodb';
 import type { ColumnInfo } from '@ologicdb/shared';
+import { mongoData } from './mongodbData';
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig } from './types';
 
 const SAMPLE = 100;
@@ -16,7 +17,7 @@ export function mongodb(config: ConnectionConfig): Adapter {
       ...(config.tls && !config.tlsVerify ? { tlsAllowInvalidCertificates: true } : {}),
       serverSelectionTimeoutMS: TIMEOUT_MS,
       connectTimeoutMS: TIMEOUT_MS,
-      socketTimeoutMS: TIMEOUT_MS,
+      socketTimeoutMS: config.timeoutMs ?? TIMEOUT_MS,
     });
     try {
       await client.connect();
@@ -27,6 +28,8 @@ export function mongodb(config: ConnectionConfig): Adapter {
   }
 
   return {
+    ...mongoData(run, config.timeoutMs ?? TIMEOUT_MS),
+
     test: () => run(async (c) => {
       const admin = c.db('admin');
       await admin.command({ listDatabases: 1, nameOnly: true, authorizedDatabases: true });

@@ -7,6 +7,8 @@ if (!process.env.TEST_WORKER_INDEX) rmSync('test-results/e2e-data', { recursive:
 
 export default defineConfig({
   testDir: 'e2e',
+  // Les fichiers partagent un même serveur : l'ordre compte.
+  workers: 1,
   outputDir: 'test-results/artifacts',
   use: { baseURL: 'http://127.0.0.1:3399', locale: 'fr-FR', viewport: { width: 1280, height: 800 } },
   webServer: {

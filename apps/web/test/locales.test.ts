@@ -21,5 +21,8 @@ describe('traductions', () => {
     const codes = [...sources.matchAll(/HttpError\(\d+, '(\w+)'|error: '(\w+)'/g)].map((m) => m[1] ?? m[2]!);
     expect(codes.length).toBeGreaterThan(10);
     for (const code of codes) expect(Object.keys(fr.errors), code).toContain(code);
+    // Les erreurs de données sont relayées par remote.ts à partir de cette table.
+    const data = /STATUS: Record<DataErrorCode, number> = \{([^}]*)\}/.exec(sources)![1]!;
+    for (const [, code] of data.matchAll(/(\w+):/g)) expect(Object.keys(fr.errors), code).toContain(code!);
   });
 });

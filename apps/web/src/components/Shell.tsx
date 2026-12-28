@@ -5,6 +5,7 @@ import type { ConnectionSummary, User } from '@ologicdb/shared';
 import { api } from '../api';
 import { signOut } from '../session';
 import { AccountPage } from './AccountPage';
+import { AuditPage } from './AuditPage';
 import { ConnectionsPage } from './ConnectionsPage';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
@@ -12,7 +13,7 @@ import { Tree, type ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
-type Page = 'home' | 'connections' | 'users' | 'account';
+type Page = 'home' | 'connections' | 'users' | 'audit' | 'account';
 
 const key = (o: ObjectTarget) => JSON.stringify([o.connectionId, o.database, o.schema, o.name]);
 
@@ -53,8 +54,7 @@ export function Shell({ user }: { user: User }) {
     if (e.key === 'ArrowRight') resize(width - 20);
   };
 
-  const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'account'] : ['home', 'account'];
-  const current = objects.find((o) => key(o) === active);
+  const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'audit', 'account'] : ['home', 'account'];
   // Une connexion supprimée ne doit plus garder d'onglet ouvert.
   const visible = objects.filter((o) => connections.data?.some((c) => c.id === o.connectionId));
 
@@ -83,7 +83,7 @@ export function Shell({ user }: { user: User }) {
               ))}
             </div>
           )}
-          <div className="page">
+          <div className="page" hidden={!pages.includes(active as Page)}>
             {active === 'home' && (
               <>
                 <h2>{t('home.welcome', { name: user.username })}</h2>
@@ -96,9 +96,15 @@ export function Shell({ user }: { user: User }) {
             )}
             {active === 'connections' && <ConnectionsPage />}
             {active === 'users' && <UsersPage me={user} />}
+            {active === 'audit' && <AuditPage />}
             {active === 'account' && <AccountPage />}
-            {current && <ObjectPage key={active} target={current} />}
           </div>
+          {/* Les onglets restent montés pour conserver filtres, tri et page en changeant d'onglet. */}
+          {visible.map((o) => (
+            <div key={key(o)} className="page object" hidden={active !== key(o)}>
+              <ObjectPage target={o} canWrite={user.role !== 'reader'} />
+            </div>
+          ))}
         </main>
         <div
           className="resizer"

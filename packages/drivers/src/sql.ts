@@ -1,0 +1,162 @@
+import type { Filter, ObjectDescription, Values } from '@ologicdb/shared';
+import { DataError, type DataAccess, type ObjectRef, type RawValue } from './types';
+
+export type Param = string | number | boolean | null;
+export interface Result {
+  rows: Record<string, unknown>[];
+  /** Nombre de lignes touchées par une écriture. */
+  affected: number;
+}
+export type Exec = (sql: string, params?: Param[]) => Promise<Result>;
+type Column = ObjectDescription['columns'][number];
+
+export interface Dialect {
+  quote(identifier: string): string;
+  /** Marqueur du n-ième paramètre, à partir de 1. */
+  param(n: number): string;
+  table(ref: ObjectRef): string;
+  like(column: string, param: string): string;
+  /** Caractères à neutraliser dans un motif LIKE. */
+  likeSpecials: RegExp;
+  /** Expression de lecture d'une colonne, sans alias. */
+  select?(column: Column): string;
+  decode?(value: unknown, column: Column): RawValue;
+  /** Valeurs que l'application ne sait pas réécrire fidèlement. */
+  readOnly?(column: Column): boolean;
+  paginate(order: string, limit: number, offset: number): string;
+  insertDefaults(table: string): string;
+}
+
+export interface Sql {
+  dialect: Dialect;
+  session<T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T>;
+  describe(exec: Exec, ref: ObjectRef): Promise<ObjectDescription>;
+}
+
+const BINARY = /blob|binary|bytea|bit varying|geometry|geography|rowversion|timestamp$/i;
+
+/** Colonnes identifiant une ligne : clé primaire, sinon contrainte d'unicité sans colonne nulle. */
+export function rowKey({ columns, keys }: ObjectDescription): string[] {
+  const primary = keys.find((k) => k.kind === 'primary');
+  if (primary) return primary.columns;
+  const required = new Set(columns.filter((c) => !c.nullable).map((c) => c.name));
+  return keys.find((k) => k.kind === 'unique' && k.columns.length && k.columns.every((c) => required.has(c)))?.columns ?? [];
+}
+
+export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
+  /** Seuls les noms de colonnes connus du catalogue entrent dans le SQL. */
+  function known(description: ObjectDescription, name: string): Column {
+    const column = description.columns.find((c) => c.name === name);
+    if (!column) throw new DataError('invalid_column', name);
+    return column;
+  }
+
+  function where(description: ObjectDescription, filters: Filter[], params: Param[]): string {
+    const bind = (value: Param) => d.param(params.push(value));
+    const clauses = filters.map(({ column, op, value = '' }) => {
+      known(description, column);
+      const id = d.quote(column);
+      if (op === 'isNull') return `${id} is null`;
+      if (op === 'notNull') return `${id} is not null`;
+      if (op === 'contains' || op === 'startsWith') {
+        const escaped = value.replace(d.likeSpecials, '\\$&');
+        return d.like(id, bind(op === 'contains' ? `%${escaped}%` : `${escaped}%`));
+      }
+      const operator = { eq: '=', neq: '<>', lt: '<', lte: '<=', gt: '>', gte: '>=' }[op];
+      return `${id} ${operator} ${bind(value)}`;
+    });
+    return clauses.length ? ` where ${clauses.join(' and ')}` : '';
+  }
+
+  /** Exige exactement les colonnes de la clé, pour qu'une écriture ne puisse viser qu'une ligne. */
+  function whereKey(description: ObjectDescription, key: Values, params: Param[]): string {
+    const columns = rowKey(description);
+    const valid = columns.length && Object.keys(key).length === columns.length && columns.every((c) => key[c] !== undefined && key[c] !== null);
+    if (!valid) throw new DataError('not_editable');
+    return ` where ${columns.map((c) => `${d.quote(c)} = ${d.param(params.push(key[c]!))}`).join(' and ')}`;
+  }
+
+  function writable(description: ObjectDescription, values: Values): [string, Param][] {
+    return Object.entries(values).map(([name, value]) => {
+      if (d.readOnly?.(known(description, name)) ?? BINARY.test(known(description, name).type)) throw new DataError('not_editable', name);
+      return [d.quote(name), value];
+    });
+  }
+
+  async function exactlyOne(exec: Exec, sql: string, params: Param[]) {
+    if ((await exec(sql, params)).affected !== 1) throw new DataError('row_not_found');
+  }
+
+  return {
+    browse: (ref, { filters, sort, limit, offset }) =>
+      session(ref.database, false, async (exec) => {
+        const description = await describe(exec, ref);
+        const { columns } = description;
+        const key = rowKey(description);
+        const params: Param[] = [];
+        const clause = where(description, filters, params);
+        const sorted = sort.map((s) => `${d.quote(known(description, s.column).name)} ${s.dir}`);
+        // La clé départage les ex æquo : sans cela la pagination peut répéter ou sauter des lignes.
+        const tail = key.filter((c) => !sort.some((s) => s.column === c)).map((c) => d.quote(c));
+        // Alias neutres : un tri sur une colonne convertie doit porter sur la valeur d'origine, pas sur son texte.
+        const select = columns.map((c, i) => `${d.select?.(c) ?? d.quote(c.name)} as ${d.quote(`_o${i}`)}`);
+        const { rows } = await exec(
+          `select ${select.join(', ')} from ${d.table(ref)}${clause}${d.paginate([...sorted, ...tail].join(', '), limit + 1, offset)}`,
+          params,
+        );
+        const decoded = rows.slice(0, limit).map((row) =>
+          columns.map((c, i) => {
+            const value = row[`_o${i}`];
+            if (value === null || value === undefined) return null;
+            return d.decode ? d.decode(value, c) : (value as RawValue);
+          }),
+        );
+        return {
+          columns: columns.map((c) => ({ name: c.name, type: c.type, readOnly: d.readOnly?.(c) ?? BINARY.test(c.type) })),
+          rows: decoded,
+          rowKeys: decoded.map((row) => {
+            if (!key.length) return null;
+            const values = key.map((name) => [name, row[columns.findIndex((c) => c.name === name)]!] as const);
+            if (values.some(([, v]) => v === null || Buffer.isBuffer(v))) return null;
+            return Object.fromEntries(values) as Values;
+          }),
+          hasMore: rows.length > limit,
+        };
+      }),
+
+    count: (ref, filters) =>
+      session(ref.database, false, async (exec) => {
+        const description = await describe(exec, ref);
+        const params: Param[] = [];
+        const clause = where(description, filters, params);
+        const { rows } = await exec(`select count(*) as n from ${d.table(ref)}${clause}`, params);
+        return Number(rows[0]!.n);
+      }),
+
+    insert: (ref, { values = {} }) =>
+      session(ref.database, true, async (exec) => {
+        const entries = writable(await describe(exec, ref), values);
+        const sql = entries.length
+          ? `insert into ${d.table(ref)} (${entries.map((e) => e[0]).join(', ')}) values (${entries.map((_, i) => d.param(i + 1)).join(', ')})`
+          : d.insertDefaults(d.table(ref));
+        await exec(sql, entries.map((e) => e[1]));
+      }),
+
+    update: (ref, { key, values = {} }) =>
+      session(ref.database, true, async (exec) => {
+        const description = await describe(exec, ref);
+        const entries = writable(description, values);
+        const params: Param[] = entries.map((e) => e[1]);
+        const set = entries.map(([id], i) => `${id} = ${d.param(i + 1)}`).join(', ');
+        const clause = whereKey(description, key, params);
+        if (entries.length) await exactlyOne(exec, `update ${d.table(ref)} set ${set}${clause}`, params);
+      }),
+
+    remove: (ref, key) =>
+      session(ref.database, true, async (exec) => {
+        const params: Param[] = [];
+        const clause = whereKey(await describe(exec, ref), key, params);
+        await exactlyOne(exec, `delete from ${d.table(ref)}${clause}`, params);
+      }),
+  };
+}

@@ -7,6 +7,7 @@ import type { Adapter, ConnectionConfig } from './types';
 
 export * from './types';
 export { inferColumns } from './mongodb';
+export { rowKey } from './sql';
 
 const factories = { postgres, mysql: mysqlAdapter, mariadb: mysqlAdapter, mssql, sqlite, mongodb };
 

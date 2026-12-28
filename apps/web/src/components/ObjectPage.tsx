@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { DataTab } from './DataTab';
 import { describeQuery, type ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
@@ -27,15 +28,13 @@ function Table({ title, head, rows }: { title: string; head: string[]; rows: Rea
   );
 }
 
-export function ObjectPage({ target }: { target: ObjectTarget }) {
+function Structure({ target }: { target: ObjectTarget }) {
   const { t } = useTranslation();
   const query = useQuery(describeQuery(target));
   const yesNo = (v: boolean) => t(v ? 'common.yes' : 'common.no');
   const data = query.data;
   return (
     <>
-      <h2>{target.name}</h2>
-      <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
       {query.isPending && <p>{t('common.loading')}</p>}
       <ErrorMessage error={query.error} />
       {data && (
@@ -65,6 +64,23 @@ export function ObjectPage({ target }: { target: ObjectTarget }) {
           )}
         </>
       )}
+    </>
+  );
+}
+
+export function ObjectPage({ target, canWrite }: { target: ObjectTarget; canWrite: boolean }) {
+  const { t } = useTranslation();
+  const [view, setView] = useState<'data' | 'structure'>('data');
+  return (
+    <>
+      <h2>{target.name}</h2>
+      <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
+      <div className="actions views">
+        {(['data', 'structure'] as const).map((v) => (
+          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{t(`views.${v}`)}</button>
+        ))}
+      </div>
+      {view === 'data' ? <DataTab target={target} canWrite={canWrite} /> : <Structure target={target} />}
     </>
   );
 }
