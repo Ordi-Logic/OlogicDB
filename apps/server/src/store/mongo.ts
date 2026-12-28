@@ -1,6 +1,6 @@
 import type { AuditEntry } from '@ologicdb/shared';
 import { MongoClient } from 'mongodb';
-import { DuplicateError, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredUser } from './types';
+import { DuplicateError, HISTORY_MAX, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredQuery, type StoredUser } from './types';
 
 type UserDoc = StoredUser & { _id: string; usernameKey: string };
 type ConnectionDoc = StoredConnection & { _id: string };
@@ -23,6 +23,9 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
   const connections = db.collection<ConnectionDoc>('connections');
   const sessions = db.collection<SessionDoc>('sessions');
   const audit = db.collection<AuditEntry>('audit');
+  const queries = db.collection<StoredQuery & { _id: string; seq: number }>('queries');
+  // Départage les requêtes d'une même milliseconde.
+  let seq = 0;
 
   return {
     listUsers: async () => (await users.find().sort({ usernameKey: 1 }).toArray()).map(toUser),
@@ -47,6 +50,7 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     },
     async deleteUser(id) {
       await sessions.deleteMany({ userId: id });
+      await queries.deleteMany({ userId: id });
       await connections.updateMany({}, { $pull: { userIds: id } });
       await users.deleteOne({ _id: id });
     },
@@ -62,6 +66,7 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     },
     async deleteConnection(id) {
       await connections.deleteOne({ _id: id });
+      await queries.deleteMany({ connectionId: id });
     },
 
     async createSession(s) {
@@ -77,6 +82,21 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     },
     async deleteUserSessions(userId, except = '') {
       await sessions.deleteMany({ userId, _id: { $ne: except } });
+    },
+
+    listQueries: (userId, connectionId) =>
+      queries.find({ userId, connectionId }, { projection: { _id: 0, seq: 0 } }).sort({ at: -1, seq: -1 }).toArray(),
+    async addQuery(q) {
+      await queries.insertOne({ ...q, _id: q.id, seq: ++seq });
+      const old = await queries
+        .find({ userId: q.userId, connectionId: q.connectionId, name: { $exists: false } }, { projection: { _id: 1 } })
+        .sort({ at: -1, seq: -1 })
+        .skip(HISTORY_MAX)
+        .toArray();
+      if (old.length) await queries.deleteMany({ _id: { $in: old.map((o) => o._id) } });
+    },
+    async deleteQuery(userId, id) {
+      await queries.deleteOne({ _id: id, userId });
     },
 
     async addAudit(entry) {

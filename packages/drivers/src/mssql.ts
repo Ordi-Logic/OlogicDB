@@ -1,16 +1,17 @@
 import sql from 'mssql';
+import { sqlBuilder } from './builder';
+import { cancellable, collector, toTables } from './run';
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { sqlData, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
+import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `[${id.replaceAll(']', ']]')}]`;
 const base = (type: string) => type.split('(')[0]!;
 const READ_ONLY = ['binary', 'varbinary', 'image', 'timestamp', 'rowversion', 'geography', 'geometry', 'hierarchyid', 'sql_variant'];
 
 /** Conversion en texte côté serveur : le pilote perdrait la précision des décimaux et des dates. */
-function selectAs({ name, type }: { name: string; type: string }): string {
-  const id = quote(name);
+function selectAs(id: string, type: string): string {
   const t = base(type);
   if (['binary', 'varbinary', 'image', 'timestamp', 'rowversion'].includes(t)) return id;
   if (['geography', 'geometry', 'hierarchyid'].includes(t)) return `${id}.ToString()`;
@@ -35,6 +36,34 @@ const dialect: Dialect = {
   paginate: (order, limit, offset) => ` order by ${order || '(select null)'} offset ${offset} rows fetch next ${limit} rows only`,
   insertDefaults: (table) => `insert into ${table} default values`,
 };
+
+/** Le pilote convertit les valeurs : les dates sont remises sous forme de texte, à la milliseconde. */
+function raw(value: unknown): RawValue {
+  if (value instanceof Date) return value.toISOString().replace('T', ' ').replace('Z', '');
+  if (value === null || value === undefined) return null;
+  if (Buffer.isBuffer(value) || ['string', 'number', 'boolean'].includes(typeof value)) return value as RawValue;
+  return JSON.stringify(value);
+}
+
+function execute(request: sql.Request, text: string, maxRows: number): Promise<RawSet[]> {
+  const collect = collector(maxRows);
+  const sets: RawSet[] = [];
+  let affected = 0;
+  let failure: Error | undefined;
+  return new Promise((resolve, reject) => {
+    request.stream = true;
+    request.arrayRowMode = true;
+    request.on('recordset', (columns: unknown) => sets.push(collect.set((columns as { name: string }[]).map((c) => c.name))));
+    request.on('row', (row: unknown[]) => collect.add(sets.at(-1)!, row.map(raw)));
+    request.on('rowsaffected', (n: number) => (affected += n));
+    request.on('error', (err) => (failure ??= err));
+    request.on('done', () => {
+      if (failure) reject(failure);
+      else resolve(sets.length ? sets : [{ columns: [], rows: [], truncated: false, affected }]);
+    });
+    void request.batch(text);
+  });
+}
 
 async function describeWith(exec: Exec, { schema = 'dbo', name }: ObjectRef): Promise<ObjectDescription> {
   const q = async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[];
@@ -115,7 +144,7 @@ async function describeWith(exec: Exec, { schema = 'dbo', name }: ObjectRef): Pr
 }
 
 export function mssql(config: ConnectionConfig): Adapter {
-  async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
+  const connect = async (database: string) => {
     const pool = new sql.ConnectionPool({
       server: config.host,
       port: config.port ?? 1433,
@@ -129,6 +158,11 @@ export function mssql(config: ConnectionConfig): Adapter {
     });
     pool.on('error', () => {});
     await pool.connect();
+    return pool;
+  };
+
+  async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
+    const pool = await connect(database);
     try {
       return await fn(async (text, params = []) => {
         const request = pool.request();
@@ -148,8 +182,32 @@ export function mssql(config: ConnectionConfig): Adapter {
     return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
+  const source = { dialect, session, describe: describeWith };
+
   return {
-    ...sqlData({ dialect, session, describe: describeWith }),
+    ...sqlData(source),
+    ...sqlBuilder(source),
+
+    async runQuery(database, text, { maxRows, signal }) {
+      const pool = await connect(database);
+      try {
+        const request = pool.request();
+        return await cancellable(signal, () => request.cancel(), () => execute(request, text, maxRows));
+      } finally {
+        await pool.close().catch(() => {});
+      }
+    },
+
+    listColumns: (database) =>
+      run(database, async (q) =>
+        toTables(
+          await q(
+            `select top 20000 schema_name(o.schema_id) as s, o.name as t, c.name as c
+               from sys.objects o join sys.columns c on c.object_id = o.object_id
+              where o.type in ('U','V') order by 1, 2, c.column_id`,
+          ),
+        ),
+      ),
 
     test: () => run('', async (q) => (await q<{ v: string }>("select cast(serverproperty('ProductVersion') as nvarchar(64)) as v"))[0]!.v),
 

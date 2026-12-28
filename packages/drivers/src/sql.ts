@@ -1,4 +1,4 @@
-import type { Filter, ObjectDescription, Values } from '@ologicdb/shared';
+import type { Filter, FilterOp, ObjectDescription, Values } from '@ologicdb/shared';
 import { DataError, type DataAccess, type ObjectRef, type RawValue } from './types';
 
 export type Param = string | number | boolean | null;
@@ -19,8 +19,10 @@ export interface Dialect {
   /** Caractères à neutraliser dans un motif LIKE. */
   likeSpecials: RegExp;
   /** Expression de lecture d'une colonne, sans alias. */
-  select?(column: Column): string;
+  select?(expression: string, type: string): string;
   decode?(value: unknown, column: Column): RawValue;
+  /** Littéral texte, pour présenter à l'utilisateur la requête construite. */
+  literal?(value: string): string;
   /** Valeurs que l'application ne sait pas réécrire fidèlement. */
   readOnly?(column: Column): boolean;
   paginate(order: string, limit: number, offset: number): string;
@@ -43,6 +45,16 @@ export function rowKey({ columns, keys }: ObjectDescription): string[] {
   return keys.find((k) => k.kind === 'unique' && k.columns.length && k.columns.every((c) => required.has(c)))?.columns ?? [];
 }
 
+export function clause(d: Dialect, expression: string, op: FilterOp, value = '', bind: (value: string) => string): string {
+  if (op === 'isNull') return `${expression} is null`;
+  if (op === 'notNull') return `${expression} is not null`;
+  if (op === 'contains' || op === 'startsWith') {
+    const escaped = value.replace(d.likeSpecials, '\\$&');
+    return d.like(expression, bind(op === 'contains' ? `%${escaped}%` : `${escaped}%`));
+  }
+  return `${expression} ${{ eq: '=', neq: '<>', lt: '<', lte: '<=', gt: '>', gte: '>=' }[op]} ${bind(value)}`;
+}
+
 export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
   /** Seuls les noms de colonnes connus du catalogue entrent dans le SQL. */
   function known(description: ObjectDescription, name: string): Column {
@@ -53,18 +65,7 @@ export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
 
   function where(description: ObjectDescription, filters: Filter[], params: Param[]): string {
     const bind = (value: Param) => d.param(params.push(value));
-    const clauses = filters.map(({ column, op, value = '' }) => {
-      known(description, column);
-      const id = d.quote(column);
-      if (op === 'isNull') return `${id} is null`;
-      if (op === 'notNull') return `${id} is not null`;
-      if (op === 'contains' || op === 'startsWith') {
-        const escaped = value.replace(d.likeSpecials, '\\$&');
-        return d.like(id, bind(op === 'contains' ? `%${escaped}%` : `${escaped}%`));
-      }
-      const operator = { eq: '=', neq: '<>', lt: '<', lte: '<=', gt: '>', gte: '>=' }[op];
-      return `${id} ${operator} ${bind(value)}`;
-    });
+    const clauses = filters.map(({ column, op, value }) => clause(d, d.quote(known(description, column).name), op, value, bind));
     return clauses.length ? ` where ${clauses.join(' and ')}` : '';
   }
 
@@ -99,7 +100,7 @@ export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
         // La clé départage les ex æquo : sans cela la pagination peut répéter ou sauter des lignes.
         const tail = key.filter((c) => !sort.some((s) => s.column === c)).map((c) => d.quote(c));
         // Alias neutres : un tri sur une colonne convertie doit porter sur la valeur d'origine, pas sur son texte.
-        const select = columns.map((c, i) => `${d.select?.(c) ?? d.quote(c.name)} as ${d.quote(`_o${i}`)}`);
+        const select = columns.map((c, i) => `${d.select?.(d.quote(c.name), c.type) ?? d.quote(c.name)} as ${d.quote(`_o${i}`)}`);
         const { rows } = await exec(
           `select ${select.join(', ')} from ${d.table(ref)}${clause}${d.paginate([...sorted, ...tail].join(', '), limit + 1, offset)}`,
           params,

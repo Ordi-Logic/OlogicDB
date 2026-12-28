@@ -1,4 +1,4 @@
-import type { DbObject, Engine, Filter, ObjectDescription, Sort, Values } from '@ologicdb/shared';
+import type { BuilderSpec, DbObject, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -13,6 +13,8 @@ export interface ConnectionConfig {
   tlsVerify: boolean;
   srv: boolean;
   timeoutMs?: number;
+  /** SQLite : ouvrir le fichier en lecture seule. Les autres moteurs s'appuient sur le compte utilisé. */
+  readOnly?: boolean;
 }
 
 export interface ObjectRef {
@@ -54,7 +56,27 @@ export interface DataAccess {
   remove(ref: ObjectRef, key: Values): Promise<void>;
 }
 
-export interface Adapter extends DataAccess {
+export interface RawSet {
+  columns: string[];
+  rows: RawValue[][];
+  truncated: boolean;
+  affected?: number;
+}
+export interface RunOptions {
+  maxRows: number;
+  signal?: AbortSignal;
+}
+
+export interface QueryAccess {
+  /** Exécute le texte saisi par l'utilisateur, avec les droits du compte de la connexion. */
+  runQuery(database: string, text: string, options: RunOptions): Promise<RawSet[]>;
+  /** Requête du constructeur visuel ; `text` est sa forme lisible. */
+  build(database: string, spec: BuilderSpec, options: RunOptions): Promise<{ text: string; set: RawSet }>;
+  /** Tables et colonnes d'une base, pour l'autocomplétion et le constructeur. */
+  listColumns(database: string): Promise<TableColumns[]>;
+}
+
+export interface Adapter extends DataAccess, QueryAccess {
   /** Retourne la version du serveur. */
   test(): Promise<string>;
   listDatabases(): Promise<string[]>;
@@ -67,7 +89,7 @@ export const TIMEOUT_MS = 10_000;
 
 export class NotFoundError extends Error {}
 
-export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document';
+export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled';
 export class DataError extends Error {
   constructor(public code: DataErrorCode, public detail?: string) {
     super(code);

@@ -10,11 +10,11 @@ type Run = <T>(fn: (client: MongoClient) => Promise<T>) => Promise<T>;
 /** Conserve les types BSON d'origine (Int32, Double, Long…) au lieu de les convertir en nombres JavaScript. */
 const KEEP_TYPES = { promoteValues: false };
 
-const relaxed = (value: unknown) => EJSON.stringify(value, undefined, 2, { relaxed: true });
+export const relaxed = (value: unknown) => EJSON.stringify(value, undefined, 2, { relaxed: true });
 
 /** Valeur saisie dans un filtre : JSON étendu si possible, ObjectId pour _id, sinon texte. */
 export function parseValue(column: string, text: string): unknown {
-  if (column === '_id' && /^[0-9a-f]{24}$/i.test(text)) return new BSON.ObjectId(text);
+  if (/(^|\.)_id$/.test(column) && /^[0-9a-f]{24}$/i.test(text)) return new BSON.ObjectId(text);
   try {
     return EJSON.parse(text);
   } catch {

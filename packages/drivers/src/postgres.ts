@@ -1,7 +1,9 @@
 import pg from 'pg';
 import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
+import { sqlBuilder } from './builder';
+import { cancellable, collector, toTables } from './run';
 import { sqlData, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
+import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `"${id.replaceAll('"', '""')}"`;
 
@@ -12,9 +14,10 @@ const dialect: Dialect = {
   like: (column, param) => `${column}::text ilike ${param} escape '\\'`,
   likeSpecials: /[\\%_]/g,
   // Lecture en texte pour ne rien perdre (numériques, dates, tableaux…).
-  select: (c) => (c.type === 'bytea' ? quote(c.name) : `${quote(c.name)}::text`),
+  select: (expression, type) => (type === 'bytea' ? expression : `${expression}::text`),
   decode: (v, c) => {
     if (c.type === 'smallint' || c.type === 'integer') return Number(v);
+    if (Buffer.isBuffer(v)) return v;
     if (c.type === 'boolean') return v === 'true';
     return v as string;
   },
@@ -62,8 +65,46 @@ async function describeWith(exec: Exec, { schema = 'public', name }: ObjectRef):
   };
 }
 
+/** Plusieurs instructions sont admises ; chacune produit un résultat. */
+function execute(client: pg.Client, text: string, maxRows: number): Promise<RawSet[]> {
+  const collect = collector(maxRows);
+  const sets = new Map<pg.ResultBuilder, RawSet>();
+  return new Promise((resolve, reject) => {
+    const query = new pg.Query({ text, rowMode: 'array', types: rawTypes } as pg.QueryConfig);
+    query.on('row', (row: unknown, result?: pg.ResultBuilder) => {
+      let set = sets.get(result!);
+      if (!set) sets.set(result!, (set = collect.set(result!.fields.map((f) => f.name))));
+      collect.add(set, row as RawValue[]);
+    });
+    query.on('error', reject);
+    query.on('end', (result) => {
+      const results = ([] as pg.ResultBuilder[]).concat(result);
+      resolve(
+        results.map((r) => {
+          const set = sets.get(r);
+          if (set) return set;
+          // Sans ligne : soit une lecture vide (colonnes connues), soit une écriture.
+          const empty = collect.set((r.fields ?? []).map((f) => f.name));
+          return r.fields?.length ? empty : { ...empty, affected: r.rowCount ?? 0 };
+        }),
+      );
+    });
+    client.query(query);
+  });
+}
+
+/** Lecture des requêtes libres : texte, sauf petits entiers, booléens et binaires. */
+const rawTypes = {
+  getTypeParser: (oid: number) => {
+    if (oid === 21 || oid === 23) return Number;
+    if (oid === 16) return (v: string) => v === 't';
+    if (oid === 17) return pg.types.getTypeParser(17);
+    return (v: string) => v;
+  },
+} as pg.CustomTypesConfig;
+
 export function postgres(config: ConnectionConfig): Adapter {
-  async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
+  const connect = async (database: string) => {
     const client = new pg.Client({
       host: config.host,
       port: config.port ?? 5432,
@@ -76,6 +117,11 @@ export function postgres(config: ConnectionConfig): Adapter {
     });
     client.on('error', () => {}); // l'erreur remonte par la requête en cours
     await client.connect();
+    return client;
+  };
+
+  async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
+    const client = await connect(database);
     try {
       return await fn(async (sql, params = []) => {
         const result = await client.query(sql, params);
@@ -90,8 +136,35 @@ export function postgres(config: ConnectionConfig): Adapter {
     return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
+  const sql = { dialect, session, describe: describeWith };
+
   return {
-    ...sqlData({ dialect, session, describe: describeWith }),
+    ...sqlData(sql),
+    ...sqlBuilder(sql),
+
+    async runQuery(database, text, { maxRows, signal }) {
+      const client = await connect(database);
+      try {
+        const [backend] = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows;
+        const cancel = async () => {
+          const other = await connect(database);
+          await other.query('select pg_cancel_backend($1)', [backend!.pid]).finally(() => other.end());
+        };
+        return await cancellable(signal, cancel, () => execute(client, text, maxRows));
+      } finally {
+        await client.end().catch(() => {});
+      }
+    },
+
+    listColumns: (database) =>
+      run(database, async (q) =>
+        toTables(
+          await q(
+            `select table_schema as s, table_name as t, column_name as c from information_schema.columns
+              where table_schema not in ('pg_catalog','information_schema') order by 1, 2, ordinal_position limit 20000`,
+          ),
+        ),
+      ),
 
     test: () => run('', async (q) => (await q<{ v: string }>("select current_setting('server_version') v"))[0]!.v),
 

@@ -3,6 +3,7 @@ import { HttpError } from './errors';
 
 const STATUS: Record<DataErrorCode, number> = {
   row_not_found: 409, conflict: 409, not_editable: 400, invalid_column: 400, invalid_document: 400,
+  invalid_query: 400, forbidden_statement: 403, cancelled: 400,
 };
 
 /** Appel au moteur distant : ses erreurs sont renvoyées telles quelles à l'utilisateur. */

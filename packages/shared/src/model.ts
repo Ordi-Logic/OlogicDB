@@ -24,6 +24,8 @@ export interface ConnectionSummary {
   id: string;
   name: string;
   engine: Engine;
+  /** L'utilisateur courant peut saisir des requêtes. */
+  canQuery: boolean;
 }
 export interface Capabilities {
   schemas: boolean;
@@ -99,12 +101,66 @@ export interface DataPage {
   documents?: (string | null)[];
 }
 
+export const QUERY_LIMITS = [100, 1000, 10_000] as const;
+
+export interface ResultSet {
+  columns: string[];
+  rows: Cell[][];
+  /** La limite de lignes a été atteinte. */
+  truncated: boolean;
+  /** Lignes touchées par une écriture. */
+  affected?: number;
+}
+export interface TableColumns {
+  schema?: string;
+  name: string;
+  columns: string[];
+}
+
+export const AGGREGATES = ['count', 'sum', 'avg', 'min', 'max'] as const;
+export type Aggregate = (typeof AGGREGATES)[number];
+/** Colonne d'une des tables de la requête : 0 = table de départ, n = n-ième jointure. */
+export interface ColumnRef {
+  table: number;
+  column: string;
+}
+export interface BuilderSpec {
+  from: { schema?: string; name: string };
+  joins: { type: 'inner' | 'left'; table: { schema?: string; name: string }; left: ColumnRef; right: string }[];
+  /** Vide : toutes les colonnes. `column: '*'` avec `count` compte les lignes. */
+  columns: (ColumnRef & { aggregate?: Aggregate })[];
+  filters: (ColumnRef & { op: FilterOp; value?: string })[];
+  /** `output` désigne une colonne de `columns`. */
+  sort: { output: number; dir: 'asc' | 'desc' }[];
+  limit: number;
+}
+
+export interface SavedQuery {
+  id: string;
+  database: string;
+  text: string;
+  at: number;
+  /** Présent : requête enregistrée ; absent : entrée d'historique. */
+  name?: string;
+  ok?: boolean;
+}
+
 export interface AuditEntry {
   at: number;
   username: string;
-  action: 'insert' | 'update' | 'delete' | 'export';
+  action: 'insert' | 'update' | 'delete' | 'export' | 'query';
   connection: string;
   target: string;
   /** Identifiant de ligne ou colonnes touchées, jamais les valeurs écrites. */
   detail: string;
 }
+
+/** Un tableur exécuterait un texte commençant par = + - @ : on le neutralise, sauf pour les nombres. */
+export function csvField(value: unknown): string {
+  let text = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(text)) text = `'${text}`;
+  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+/** BOM : sans lui, Excel lit mal les accents. */
+export const toCsvText = (columns: string[], rows: unknown[][]) =>
+  `\uFEFF${[columns, ...rows].map((r) => r.map(csvField).join(',')).join('\r\n')}\r\n`;

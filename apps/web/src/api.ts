@@ -4,15 +4,17 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(url: string, method = 'GET', body?: unknown): Promise<T> {
+export async function api<T>(url: string, method = 'GET', body?: unknown, signal?: AbortSignal): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`/api${url}`, {
       method,
       headers: { 'x-ologicdb': '1', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       body: body === undefined ? undefined : JSON.stringify(body),
+      signal,
     });
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err;
     throw new ApiError('network');
   }
   if (!res.ok) await fail(res);
@@ -35,9 +37,13 @@ export async function download(url: string, body: unknown, filename: string): Pr
     throw new ApiError('network');
   });
   if (!res.ok) await fail(res);
-  const href = URL.createObjectURL(await res.blob());
+  saveFile(await res.blob(), filename);
+  return { truncated: res.headers.get('x-ologicdb-truncated') === '1' };
+}
+
+export function saveFile(content: Blob, filename: string) {
+  const href = URL.createObjectURL(content);
   const link = Object.assign(document.createElement('a'), { href, download: filename });
   link.click();
   setTimeout(() => URL.revokeObjectURL(href), 10_000);
-  return { truncated: res.headers.get('x-ologicdb-truncated') === '1' };
 }

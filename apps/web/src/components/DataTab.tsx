@@ -4,7 +4,8 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EXPORT_MAX_ROWS, FILTER_OPS, PAGE_SIZES, type DataPage, type Filter, type Sort, type Values } from '@ologicdb/shared/model';
 import { api, download } from '../api';
-import { cellText, DocumentEditor, RowEditor } from './RowEditor';
+import { CellValue, cellText } from './CellValue';
+import { DocumentEditor, RowEditor } from './RowEditor';
 import type { ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
@@ -167,9 +168,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
                   )}
                   {rows[index]!.map((cell, j) => (
                     <td key={j} title={cellText(cell).slice(0, 500)}>
-                      {cell === null ? <em className="muted">NULL</em>
-                        : typeof cell === 'object' && 'binary' in cell ? <em className="muted">{t('data.binary', { count: cell.binary })}</em>
-                        : cellText(cell)}
+                      <CellValue cell={cell} />
                     </td>
                   ))}
                 </tr>

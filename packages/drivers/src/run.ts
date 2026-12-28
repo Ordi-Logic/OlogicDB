@@ -1,0 +1,42 @@
+import type { TableColumns } from '@ologicdb/shared';
+import { groupBy } from './group';
+import { DataError, TIMEOUT_MS, type ConnectionConfig, type RawSet, type RawValue } from './types';
+
+export const queryTimeout = (config: ConnectionConfig) => config.timeoutMs ?? TIMEOUT_MS;
+
+/** Accumule au plus `maxRows` lignes ; les suivantes sont lues puis abandonnées. */
+export function collector(maxRows: number) {
+  return {
+    set: (columns: string[]): RawSet => ({ columns, rows: [], truncated: false }),
+    add(set: RawSet, row: RawValue[]) {
+      if (set.rows.length < maxRows) set.rows.push(row);
+      else set.truncated = true;
+    },
+  };
+}
+
+/** Appelle `cancel` si le client abandonne, et le signale comme tel. */
+export async function cancellable<T>(signal: AbortSignal | undefined, cancel: () => unknown, run: () => Promise<T>): Promise<T> {
+  if (signal?.aborted) throw new DataError('cancelled');
+  const abort = () => void Promise.resolve(cancel()).catch(() => {});
+  signal?.addEventListener('abort', abort, { once: true });
+  try {
+    const result = await run();
+    // Certains moteurs « réussissent » une requête tuée (SLEEP sous MySQL).
+    if (signal?.aborted) throw new DataError('cancelled');
+    return result;
+  } catch (err) {
+    if (signal?.aborted) throw new DataError('cancelled');
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+export const toTables = (rows: { s?: string | null; t: string; c: string }[]): TableColumns[] =>
+  groupBy(
+    rows,
+    (r) => JSON.stringify([r.s, r.t]),
+    (r): TableColumns => ({ ...(r.s ? { schema: r.s } : {}), name: r.t, columns: [] }),
+    (table, r) => table.columns.push(r.c),
+  );

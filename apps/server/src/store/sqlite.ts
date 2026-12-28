@@ -1,12 +1,13 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { DuplicateError, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredUser } from './types';
+import { DuplicateError, HISTORY_MAX, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredUser } from './types';
 
 const SCHEMA = `
   create table if not exists users (id text primary key, username_key text not null unique, data text not null);
   create table if not exists connections (id text primary key, data text not null);
   create table if not exists audit (id integer primary key autoincrement, data text not null);
+  create table if not exists queries (id text primary key, user_id text not null, connection_id text not null, at integer not null, named integer not null, data text not null);
   create table if not exists sessions (token_hash text primary key, user_id text not null, expires_at integer not null);
 `;
 
@@ -41,6 +42,7 @@ export function sqliteRepository(file: string): ConfigRepository {
       db.transaction(() => {
         db.prepare('delete from users where id = ?').run(id);
         db.prepare('delete from sessions where user_id = ?').run(id);
+        db.prepare('delete from queries where user_id = ?').run(id);
         for (const c of many<StoredConnection>('select data from connections')) {
           if (!c.userIds.includes(id)) continue;
           c.userIds = c.userIds.filter((u) => u !== id);
@@ -57,6 +59,7 @@ export function sqliteRepository(file: string): ConfigRepository {
     },
     async deleteConnection(id) {
       db.prepare('delete from connections where id = ?').run(id);
+      db.prepare('delete from queries where connection_id = ?').run(id);
     },
 
     async createSession(s) {
@@ -74,6 +77,20 @@ export function sqliteRepository(file: string): ConfigRepository {
     },
     async deleteUserSessions(userId, except = '') {
       db.prepare('delete from sessions where user_id = ? and token_hash <> ?').run(userId, except);
+    },
+
+    listQueries: async (userId, connectionId) =>
+      (db.prepare('select data from queries where user_id = ? and connection_id = ? order by at desc, rowid desc').all(userId, connectionId) as { data: string }[])
+        .map((r) => JSON.parse(r.data)),
+    async addQuery(q) {
+      db.prepare('insert into queries values (?, ?, ?, ?, ?, ?)').run(q.id, q.userId, q.connectionId, q.at, q.name ? 1 : 0, JSON.stringify(q));
+      db.prepare(
+        `delete from queries where id in (select id from queries where user_id = ? and connection_id = ? and named = 0
+          order by at desc, rowid desc limit -1 offset ${HISTORY_MAX})`,
+      ).run(q.userId, q.connectionId);
+    },
+    async deleteQuery(userId, id) {
+      db.prepare('delete from queries where id = ? and user_id = ?').run(id, userId);
     },
 
     async addAudit(entry) {

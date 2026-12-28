@@ -11,20 +11,33 @@ Disponible :
 - gestionnaire de connexions (mots de passe chiffrés), test de connexion ;
 - explorateur bases → schémas → tables/collections → colonnes, index, clés ;
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
-- journal des écritures et des exportations (administrateurs) ;
+- éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
+- constructeur visuel : jointures, filtres, tri, agrégats ;
+- journal des écritures, exportations et requêtes saisies (administrateurs) ;
 - interface français / anglais, thèmes clair, sombre et système.
 
-À venir : requêtes manuelles et constructeur visuel, administration (tables, index, utilisateurs des bases, import), LDAP et SSO, assistant IA, application de bureau.
+À venir : administration (tables, index, utilisateurs des bases, import), LDAP et SSO, assistant IA, application de bureau.
 
 ## Rôles
 
 | Rôle | Droits sur les connexions attribuées |
 |---|---|
-| Lecteur | consulter et exporter |
-| Éditeur | en plus, ajouter, modifier et supprimer des données |
+| Lecteur | consulter, exporter, utiliser le constructeur ; saisir des requêtes seulement avec un compte en lecture seule |
+| Éditeur | en plus, ajouter, modifier et supprimer des données, saisir des requêtes |
 | Administrateur | tout, sur toutes les connexions, plus la gestion des comptes et le journal |
 
 Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base elle-même, donnez à la connexion un compte aux droits limités.
+
+## Requêtes saisies
+
+Une requête s'exécute avec **tous les droits du compte de base** de la connexion : un éditeur peut donc faire tout ce que ce compte permet, au-delà de la base affichée.
+
+- **Lecteurs** : renseignez le « compte en lecture seule » de la connexion pour qu'ils puissent saisir des requêtes. OlogicDB n'analyse pas le SQL : c'est la base qui refuse les écritures, vérifiez donc les droits de ce compte. Pour SQLite, le fichier est ouvert en lecture seule, sans compte à créer.
+- **SQLite** : `ATTACH`, `DETACH`, `VACUUM` et les transactions sont refusés.
+- **MongoDB** : JSON uniquement, par exemple `{"collection": "clients", "find": {"ville": "Lyon"}, "sort": {"nom": 1}}`, `{"collection": "…", "aggregate": […]}` ou `{"command": {…}}`.
+- **PostgreSQL et MSSQL** acceptent plusieurs instructions à la fois ; MySQL, MariaDB et SQLite une seule.
+- Une requête est interrompue au bout de 60 secondes. Le résultat est limité à 100, 1 000 ou 10 000 lignes.
+- **MSSQL** : dans l'éditeur, les grands décimaux perdent en précision et les dates sont arrondies à la milliseconde ; convertissez en `nvarchar` si la valeur exacte compte.
 
 ## Limites de l'édition
 

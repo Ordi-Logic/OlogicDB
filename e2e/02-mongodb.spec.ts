@@ -22,7 +22,7 @@ test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   await page.getByLabel('Engine').selectOption('mongodb');
   await page.getByLabel('Port').fill('57017');
   await page.getByLabel('User', { exact: true }).fill('root');
-  await page.getByLabel('Password').fill('Test_pass_123');
+  await page.getByLabel('Password', { exact: true }).fill('Test_pass_123');
   await page.getByRole('button', { name: 'Save' }).click();
 
   const aside = page.locator('aside');

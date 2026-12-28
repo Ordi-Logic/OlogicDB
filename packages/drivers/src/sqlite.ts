@@ -1,4 +1,7 @@
 import Database from 'better-sqlite3';
+import { sqlBuilder } from './builder';
+import { queryTimeout, toTables } from './run';
+import { runSqlite } from './sqliteRun';
 import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { sqlData, type Dialect, type Exec, type Param } from './sql';
 import { NotFoundError, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
@@ -61,7 +64,7 @@ async function describeWith(exec: Exec, { name }: ObjectRef): Promise<ObjectDesc
 
 export function sqlite(config: ConnectionConfig): Adapter {
   async function session<T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
-    const db = new Database(config.file, { readonly: !write, fileMustExist: true });
+    const db = new Database(config.file, { readonly: !write || !!config.readOnly, fileMustExist: true });
     try {
       return await fn(async (sql, params = []) => {
         const statement = db.prepare(sql).safeIntegers(true);
@@ -80,8 +83,24 @@ export function sqlite(config: ConnectionConfig): Adapter {
     return session('main', false, (exec) => fn(async <R>(sql: string) => (await exec(sql)).rows as R[]));
   }
 
+  const source = { dialect, session, describe: describeWith };
+
   return {
-    ...sqlData({ dialect, session, describe: describeWith }),
+    ...sqlData(source),
+    ...sqlBuilder(source),
+
+    runQuery: (_database, text, { maxRows, signal }) =>
+      runSqlite({ file: config.file, readonly: !!config.readOnly, sql: text, maxRows }, queryTimeout(config), signal),
+
+    listColumns: () =>
+      run(async (q) =>
+        toTables(
+          await q(
+            `select m.name as t, p.name as c from sqlite_schema m, pragma_table_info(m.name) p
+              where m.type in ('table','view') and m.name not like 'sqlite\\_%' escape '\\' order by 1, p.cid limit 20000`,
+          ),
+        ),
+      ),
 
     test: () => run(async (q) => {
       await q('select count(*) from sqlite_schema'); // échoue si le fichier n'est pas une base SQLite

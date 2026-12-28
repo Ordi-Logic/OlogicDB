@@ -124,7 +124,7 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect((await call('GET', `${base}/databases`, undefined, reader)).status).toBe(404);
 
       await call('PUT', base, { ...input, userIds: [readerId] }, admin);
-      expect((await call('GET', '/api/connections', undefined, reader)).body).toEqual([{ id: connectionId, name: 'Boutique', engine: 'sqlite' }]);
+      expect((await call('GET', '/api/connections', undefined, reader)).body).toEqual([{ id: connectionId, name: 'Boutique', engine: 'sqlite', canQuery: true }]);
       expect((await call('GET', `${base}/objects?db=main`, undefined, reader)).body).toEqual([{ name: 'product', kind: 'table' }]);
       const described = await call('GET', `${base}/describe?db=main&name=product`, undefined, reader);
       expect(described.body.columns.map((c: { name: string }) => c.name)).toEqual(['id', 'label']);
@@ -172,6 +172,57 @@ describe.each(stores)('API avec configuration $type', (store) => {
       const res = await call('POST', `/api/connections/${other}/browse`, { db: 'main', name: 'product' }, reader);
       expect(res.status).toBe(404);
       await call('DELETE', `/api/connections/${other}`, undefined, admin);
+    });
+
+    it('réserve les requêtes libres d’un lecteur à un compte en lecture seule', async () => {
+      const base = `/api/connections/${connectionId}`;
+      await call('PATCH', `/api/users/${readerId}`, { role: 'reader' }, admin);
+      const run = (text: string, cookie = reader) => call('POST', `${base}/query`, { db: 'main', text }, cookie);
+
+      // SQLite : le fichier est ouvert en lecture seule pour un lecteur.
+      expect((await run('select count(*) as n from product')).body.sets[0]).toMatchObject({ columns: ['n'], rows: [[1]] });
+      expect((await run('delete from product')).body).toMatchObject({ error: 'database_error' });
+      expect((await run(`attach '${path.join(dataDir, 'config.sqlite')}' as c`, admin)).body.error).toBe('forbidden_statement');
+
+      // Sans compte de lecture, un lecteur n'a que le navigateur et le constructeur.
+      const pg = { name: 'PG', engine: 'postgres', host: '127.0.0.1', port: 1, username: 'u', password: 'p', userIds: [readerId] };
+      const other = (await call('POST', '/api/connections', pg, admin)).body.id;
+      expect((await call('POST', `/api/connections/${other}/query`, { db: 'x', text: 'select 1' }, reader)).body.error).toBe('query_forbidden');
+      expect((await call('GET', '/api/connections', undefined, reader)).body.map((c: { canQuery: boolean }) => c.canQuery)).toEqual([true, false]);
+
+      const withAccount = { ...pg, readUsername: 'lecture', readPassword: 'secret-lecture' };
+      const updated = await call('PUT', `/api/connections/${other}`, withAccount, admin);
+      expect(updated.body).toMatchObject({ hasReadPassword: true, readUsername: 'lecture' });
+      expect(JSON.stringify(updated.body)).not.toContain('secret-lecture');
+      const { password: _, readPassword: __, ...kept } = withAccount;
+      expect((await call('PUT', `/api/connections/${other}`, { ...kept, readUsername: 'autre' }, admin)).body.error).toBe('password_required');
+      await call('DELETE', `/api/connections/${other}`, undefined, admin);
+    });
+
+    it('construit une requête pour un lecteur', async () => {
+      const spec = { from: { name: 'product' }, joins: [], columns: [{ table: 0, column: 'label' }], filters: [], sort: [], limit: 10 };
+      const res = await call('POST', `/api/connections/${connectionId}/build`, { db: 'main', spec }, reader);
+      expect(res.body.sets[0].columns).toEqual(['label']);
+      expect(res.body.text).toContain('from "product" t0');
+      const star = { ...spec, columns: [{ table: 0, column: '*' }] };
+      expect((await call('POST', `/api/connections/${connectionId}/build`, { db: 'main', spec: star }, reader)).body.error).toBe('invalid_input');
+    });
+
+    it('garde un historique borné et des requêtes privées', async () => {
+      const base = `/api/connections/${connectionId}`;
+      const saved = (await call('POST', `${base}/queries`, { db: 'main', name: 'Produits', text: 'select * from product' }, admin)).body;
+      for (let i = 0; i < 103; i++) await call('POST', `${base}/query`, { db: 'main', text: `select ${i}` }, admin);
+      const mine = (await call('GET', `${base}/queries`, undefined, admin)).body as { name?: string; text: string; ok?: boolean }[];
+      expect(mine.filter((q) => !q.name)).toHaveLength(100);
+      expect(mine[0]).toMatchObject({ text: 'select 102', ok: true });
+      expect(mine.filter((q) => q.name).map((q) => q.name)).toEqual(['Produits']);
+
+      const theirs = (await call('GET', `${base}/queries`, undefined, reader)).body as { text: string }[];
+      expect(theirs.map((q) => q.text)).not.toContain('select * from product');
+      await call('DELETE', `${base}/queries/${saved.id}`, undefined, reader);
+      expect((await call('GET', `${base}/queries`, undefined, admin)).body.some((q: { id: string }) => q.id === saved.id)).toBe(true);
+      await call('DELETE', `${base}/queries/${saved.id}`, undefined, admin);
+      expect((await call('GET', `${base}/queries`, undefined, admin)).body.some((q: { id: string }) => q.id === saved.id)).toBe(false);
     });
 
     it('conserve la configuration après redémarrage', async () => {

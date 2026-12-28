@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ENGINES, FILTER_OPS, LANGUAGES, ROLES, THEMES } from './model';
+import { AGGREGATES, ENGINES, FILTER_OPS, LANGUAGES, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -35,6 +35,9 @@ export const connectionSchema = z
     username: z.string().max(128).default(''),
     /** Absent à la mise à jour : le mot de passe enregistré est conservé. */
     password: z.string().max(512).optional(),
+    /** Compte base en lecture seule : les lecteurs peuvent alors saisir des requêtes avec lui. */
+    readUsername: z.string().max(128).default(''),
+    readPassword: z.string().max(512).optional(),
     database: z.string().max(128).default(''),
     file: z.string().max(1024).default(''),
     tls: z.boolean().default(false),
@@ -48,10 +51,11 @@ export const connectionSchema = z
     if (!c[required]) ctx.addIssue({ code: 'custom', path: [required], message: 'required' });
   });
 export type ConnectionInput = z.input<typeof connectionSchema>;
-export type ConnectionData = Omit<z.output<typeof connectionSchema>, 'password'>;
+export type ConnectionData = Omit<z.output<typeof connectionSchema>, 'password' | 'readPassword'>;
 export interface Connection extends ConnectionData {
   id: string;
   hasPassword: boolean;
+  hasReadPassword: boolean;
 }
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
@@ -74,3 +78,26 @@ export const exportSchema = target.extend({ filters, sort, format: z.enum(['csv'
 export const insertSchema = target.extend({ values: values.optional(), document: z.string().optional() });
 export const updateSchema = insertSchema.extend({ key: values, original: z.string().optional() });
 export const deleteSchema = target.extend({ key: values });
+
+const database = z.string().min(1);
+const queryText = z.string().trim().min(1).max(100_000);
+const limit = z.number().int().min(1).max(10_000).default(1000);
+const tableRef = z.object({ schema: z.string().optional(), name: z.string().min(1) });
+const columnRef = z.object({ table: z.number().int().min(0).max(10), column: z.string().min(1) });
+
+export const querySchema = z.object({ db: database, text: queryText, limit });
+export const saveQuerySchema = z.object({ db: database, text: queryText, name: z.string().trim().min(1).max(80) });
+export const buildSchema = z.object({
+  db: database,
+  spec: z.object({
+    from: tableRef,
+    joins: z.array(z.object({ type: z.enum(['inner', 'left']), table: tableRef, left: columnRef, right: z.string().min(1) })).max(10),
+    columns: z
+      .array(columnRef.extend({ aggregate: z.enum(AGGREGATES).optional() }))
+      .max(100)
+      .refine((cols) => cols.every((c) => c.column !== '*' || c.aggregate === 'count'), 'count'),
+    filters: z.array(columnRef.extend({ op: z.enum(FILTER_OPS), value: z.string().max(10_000).optional() })).max(20),
+    sort: z.array(z.object({ output: z.number().int().min(0).max(99), dir: z.enum(['asc', 'desc']) })).max(5),
+    limit,
+  }),
+});

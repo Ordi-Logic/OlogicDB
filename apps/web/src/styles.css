@@ -99,3 +99,19 @@ dialog h3 { margin: 0; }
 textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px; resize: vertical; }
 textarea:disabled { opacity: 0.6; }
 textarea.document { font-family: ui-monospace, monospace; font-size: 13px; }
+
+.node .node-action { padding: 0 4px; opacity: 0.65; }
+.node .node-action:hover, .node .node-action:focus-visible { opacity: 1; }
+.query, .builder { display: flex; flex-direction: column; gap: 8px; }
+.code-editor { height: 240px; min-height: 120px; resize: vertical; overflow: hidden; border: 1px solid var(--border); border-radius: 6px; flex: none; }
+.query-lists { display: flex; flex-direction: column; gap: 2px; }
+.query-lists ul { list-style: none; padding: 0; margin: 4px 0; max-height: 200px; overflow: auto; }
+.query-lists li { display: flex; gap: 8px; align-items: center; }
+.query-entry { border: 0; background: none; font-family: ui-monospace, monospace; text-align: left; max-width: 60ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.result { display: flex; flex-direction: column; gap: 4px; }
+.result .grid { flex: none; min-height: 0; max-height: 420px; }
+.grid th span { display: block; padding: 4px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+pre { margin: 0; padding: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); overflow: auto; max-height: 240px; flex: none; }
+.builder input[type='number'] { width: 90px; }
+.page.object > * { flex-shrink: 0; }
+.page.object > .data { flex: 1; flex-shrink: 1; }

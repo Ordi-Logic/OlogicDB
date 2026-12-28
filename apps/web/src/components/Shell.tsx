@@ -1,21 +1,27 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { ConnectionSummary, User } from '@ologicdb/shared';
 import { api } from '../api';
 import { signOut } from '../session';
 import { AccountPage } from './AccountPage';
 import { AuditPage } from './AuditPage';
+import { BuilderTab } from './BuilderTab';
 import { ConnectionsPage } from './ConnectionsPage';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
-import { Tree, type ObjectTarget } from './Tree';
+import { QueryTab } from './QueryTab';
+import { Tree, type DatabaseTarget, type ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
 type Page = 'home' | 'connections' | 'users' | 'audit' | 'account';
 
-const key = (o: ObjectTarget) => JSON.stringify([o.connectionId, o.database, o.schema, o.name]);
+type Tab = { id: string; title: string; connectionId: string } & (
+  | { kind: 'object'; target: ObjectTarget }
+  | { kind: 'query'; target: DatabaseTarget; initial?: string }
+  | { kind: 'builder'; target: DatabaseTarget }
+);
 
 const clampWidth = (w: number) => Math.min(Math.max(w, 180), Math.round(window.innerWidth * 0.6));
 
@@ -23,7 +29,8 @@ export function Shell({ user }: { user: User }) {
   const { t } = useTranslation();
   const client = useQueryClient();
   const [active, setActive] = useState<string>('home');
-  const [objects, setObjects] = useState<ObjectTarget[]>([]);
+  const [tabs, setTabs] = useState<Tab[]>([]);
+  const sequence = useRef(0);
   const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('sidebar')) || 320));
   const connections = useQuery({ queryKey: ['connections'], queryFn: () => api<ConnectionSummary[]>('/connections') });
 
@@ -32,12 +39,24 @@ export function Shell({ user }: { user: User }) {
     onSuccess: () => signOut(client),
   });
 
-  const open = (target: ObjectTarget) => {
-    if (!objects.some((o) => key(o) === key(target))) setObjects([...objects, target]);
-    setActive(key(target));
+  const show = (tab: Tab) => {
+    setTabs((current) => (current.some((x) => x.id === tab.id) ? current : [...current, tab]));
+    setActive(tab.id);
   };
+  const openObject = (target: ObjectTarget) =>
+    show({
+      kind: 'object', target, title: target.name, connectionId: target.connectionId,
+      id: JSON.stringify([target.connectionId, target.database, target.schema, target.name]),
+    });
+  /** Avec `initial`, un nouvel onglet à chaque fois ; sinon l'onglet existant de la base est repris. */
+  const openTool = (kind: 'query' | 'builder', target: DatabaseTarget, initial?: string) =>
+    show({
+      kind, target, initial, connectionId: target.connectionId,
+      title: `${t(`tools.${kind}`)} · ${target.database}`,
+      id: JSON.stringify([kind, target.connectionId, target.database, initial === undefined ? 0 : ++sequence.current]),
+    });
   const close = (id: string) => {
-    setObjects(objects.filter((o) => key(o) !== id));
+    setTabs(tabs.filter((x) => x.id !== id));
     if (active === id) setActive('home');
   };
 
@@ -56,7 +75,8 @@ export function Shell({ user }: { user: User }) {
 
   const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'audit', 'account'] : ['home', 'account'];
   // Une connexion supprimée ne doit plus garder d'onglet ouvert.
-  const visible = objects.filter((o) => connections.data?.some((c) => c.id === o.connectionId));
+  const visible = tabs.filter((x) => connections.data?.some((c) => c.id === x.connectionId));
+  const canQuery = (id: string) => !!connections.data?.find((c) => c.id === id)?.canQuery;
 
   return (
     <div className="shell">
@@ -75,10 +95,10 @@ export function Shell({ user }: { user: User }) {
         <main>
           {visible.length > 0 && (
             <div className="tabs">
-              {visible.map((o) => (
-                <span key={key(o)} className={active === key(o) ? 'tab active' : 'tab'}>
-                  <button onClick={() => setActive(key(o))}>{o.name}</button>
-                  <button aria-label={`${t('common.close')} ${o.name}`} onClick={() => close(key(o))}>×</button>
+              {visible.map((tab) => (
+                <span key={tab.id} className={active === tab.id ? 'tab active' : 'tab'}>
+                  <button onClick={() => setActive(tab.id)}>{tab.title}</button>
+                  <button aria-label={`${t('common.close')} ${tab.title}`} onClick={() => close(tab.id)}>×</button>
                 </span>
               ))}
             </div>
@@ -100,9 +120,13 @@ export function Shell({ user }: { user: User }) {
             {active === 'account' && <AccountPage />}
           </div>
           {/* Les onglets restent montés pour conserver filtres, tri et page en changeant d'onglet. */}
-          {visible.map((o) => (
-            <div key={key(o)} className="page object" hidden={active !== key(o)}>
-              <ObjectPage target={o} canWrite={user.role !== 'reader'} />
+          {visible.map((tab) => (
+            <div key={tab.id} className="page object" hidden={active !== tab.id}>
+              {tab.kind === 'object' && <ObjectPage target={tab.target} canWrite={user.role !== 'reader'} />}
+              {tab.kind === 'query' && <QueryTab target={tab.target} initial={tab.initial} />}
+              {tab.kind === 'builder' && (
+                <BuilderTab target={tab.target} canQuery={canQuery(tab.connectionId)} onOpenQuery={(text) => openTool('query', tab.target, text)} />
+              )}
             </div>
           ))}
         </main>
@@ -123,7 +147,7 @@ export function Shell({ user }: { user: User }) {
             <button title={t('common.refresh')} aria-label={t('common.refresh')} onClick={() => void client.resetQueries({ queryKey: ['tree'] })}>⟳</button>
           </div>
           <ErrorMessage error={connections.error} />
-          <Tree connections={connections.data ?? []} onOpen={open} />
+          <Tree connections={connections.data ?? []} onOpen={openObject} onTool={openTool} />
         </aside>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import type { AuditEntry, ConnectionData, User } from '@ologicdb/shared';
+import type { AuditEntry, ConnectionData, SavedQuery, User } from '@ologicdb/shared';
 
 export interface StoredUser extends User {
   passwordHash: string | null;
@@ -6,7 +6,13 @@ export interface StoredUser extends User {
 export interface StoredConnection extends ConnectionData {
   id: string;
   passwordEnc: string | null;
+  readPasswordEnc: string | null;
 }
+export interface StoredQuery extends SavedQuery {
+  userId: string;
+  connectionId: string;
+}
+export const HISTORY_MAX = 100;
 export interface Session {
   tokenHash: string;
   userId: string;
@@ -36,6 +42,12 @@ export interface ConfigRepository {
   getSession(tokenHash: string): Promise<Session | null>;
   deleteSession(tokenHash: string): Promise<void>;
   deleteUserSessions(userId: string, exceptTokenHash?: string): Promise<void>;
+
+  /** Historique et requêtes enregistrées d'un utilisateur, les plus récentes d'abord. */
+  listQueries(userId: string, connectionId: string): Promise<StoredQuery[]>;
+  /** L'historique (sans `name`) est borné à HISTORY_MAX par utilisateur et connexion. */
+  addQuery(query: StoredQuery): Promise<void>;
+  deleteQuery(userId: string, id: string): Promise<void>;
 
   addAudit(entry: AuditEntry): Promise<void>;
   /** Les plus récentes d'abord. */

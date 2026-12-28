@@ -1,5 +1,5 @@
-import type { RawPage, RawValue } from '@ologicdb/drivers';
-import type { Cell, DataPage } from '@ologicdb/shared';
+import type { RawPage, RawSet, RawValue } from '@ologicdb/drivers';
+import { toCsvText, type Cell, type DataPage, type ResultSet } from '@ologicdb/shared';
 
 /** Au-delà, la grille n'affiche qu'un aperçu et la valeur n'est pas modifiable. */
 const MAX_TEXT = 20_000;
@@ -19,18 +19,10 @@ export const toDataPage = ({ documents, ...page }: RawPage): DataPage => ({
 
 const plain = (value: RawValue) => (Buffer.isBuffer(value) ? value.toString('base64') : value);
 
-/** Un tableur exécuterait un texte commençant par = + - @ : on le neutralise, sauf pour les nombres. */
-function csvField(value: RawValue): string {
-  let text = String(plain(value) ?? '');
-  if (/^[=+\-@\t\r]/.test(text) && !/^[+-]?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(text)) text = `'${text}`;
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
-}
+export const toCsv = ({ columns, rows }: RawPage) =>
+  toCsvText(columns.map((c) => c.name), rows.map((r) => r.map(plain)));
 
-export function toCsv({ columns, rows }: RawPage): string {
-  const lines = [columns.map((c) => csvField(c.name)), ...rows.map((r) => r.map(csvField))];
-  // BOM : sans lui, Excel lit mal les accents.
-  return `\uFEFF${lines.map((l) => l.join(',')).join('\r\n')}\r\n`;
-}
+export const toResultSet = (set: RawSet): ResultSet => ({ ...set, rows: set.rows.map((row) => row.map(cell)) });
 
 /** MongoDB : les documents complets en Extended JSON. SQL : un objet par ligne. */
 export function toJson({ columns, rows, documents }: RawPage): string {

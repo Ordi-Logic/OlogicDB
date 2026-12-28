@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CAPABILITIES, type ConnectionSummary, type DbObject, type ObjectDescription } from '@ologicdb/shared/model';
+import { CAPABILITIES, type ConnectionSummary, type DbObject, type Engine, type ObjectDescription } from '@ologicdb/shared/model';
 import { api } from '../api';
 import { ErrorMessage } from './ui';
 
@@ -12,6 +12,13 @@ export interface ObjectTarget {
   schema?: string;
   name: string;
   kind: DbObject['kind'];
+}
+
+export interface DatabaseTarget {
+  connectionId: string;
+  connectionName: string;
+  engine: Engine;
+  database: string;
 }
 
 export const params = (o: Record<string, string | undefined>) =>
@@ -30,9 +37,10 @@ interface NodeProps {
   children?: () => ReactNode;
   onSelect?: () => void;
   selectLabel?: string;
+  actions?: ReactNode;
 }
 
-function Node({ icon, label, hint, children, onSelect, selectLabel }: NodeProps) {
+function Node({ icon, label, hint, children, onSelect, selectLabel, actions }: NodeProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   return (
@@ -53,6 +61,7 @@ function Node({ icon, label, hint, children, onSelect, selectLabel }: NodeProps)
           <span aria-hidden="true">{icon}</span> {label}
         </button>
         {hint && <small>{hint}</small>}
+        {actions}
       </div>
       {open && children && <ul>{children()}</ul>}
     </li>
@@ -91,7 +100,13 @@ function ObjectParts({ target, documents }: { target: ObjectTarget; documents: b
   );
 }
 
-export function Tree({ connections, onOpen }: { connections: ConnectionSummary[]; onOpen: (o: ObjectTarget) => void }) {
+interface TreeProps {
+  connections: ConnectionSummary[];
+  onOpen: (o: ObjectTarget) => void;
+  onTool: (tool: 'query' | 'builder', target: DatabaseTarget) => void;
+}
+
+export function Tree({ connections, onOpen, onTool }: TreeProps) {
   const { t } = useTranslation();
 
   function objects(c: ConnectionSummary, database: string, schema?: string) {
@@ -127,7 +142,24 @@ export function Tree({ connections, onOpen }: { connections: ConnectionSummary[]
               queryKey={['tree', c.id, 'databases']}
               queryFn={() => api<string[]>(`/connections/${c.id}/databases`)}
               render={(database) => (
-                <Node key={database} icon="🗄" label={database}>
+                <Node
+                  key={database}
+                  icon="🗄"
+                  label={database}
+                  actions={(['query', 'builder'] as const)
+                    .filter((tool) => tool === 'builder' || c.canQuery)
+                    .map((tool) => (
+                      <button
+                        key={tool}
+                        className="node-action"
+                        title={t(`tools.${tool}`)}
+                        aria-label={`${t(`tools.${tool}`)} ${database}`}
+                        onClick={() => onTool(tool, { connectionId: c.id, connectionName: c.name, engine: c.engine, database })}
+                      >
+                        {tool === 'query' ? '⌨' : '🧩'}
+                      </button>
+                    ))}
+                >
                   {() =>
                     CAPABILITIES[c.engine].schemas ? (
                       <Loaded

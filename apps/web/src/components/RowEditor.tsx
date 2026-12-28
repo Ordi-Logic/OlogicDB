@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Cell, DataPage, Scalar, Values } from '@ologicdb/shared/model';
+import { cellText } from './CellValue';
 import { ErrorMessage } from './ui';
-
-export const cellText = (cell: Cell): string => (cell === null ? '' : typeof cell === 'object' ? ('truncated' in cell ? `${cell.truncated}…` : '') : String(cell));
 
 /** Fenêtre modale : le navigateur gère le focus et la touche Échap. */
 function Modal({ title, onClose, onSubmit, error, busy, children }: {

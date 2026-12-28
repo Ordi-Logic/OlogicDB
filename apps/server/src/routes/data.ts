@@ -9,12 +9,13 @@ import { toCsv, toDataPage, toJson } from '../encode';
 import { HttpError } from '../errors';
 import { remote } from '../remote';
 import type { StoredConnection, StoredUser } from '../store';
+import type { OpenOptions } from './connections';
 
 type Id = { Params: { id: string } };
 
-interface Connections {
+export interface Connections {
   authorized(req: FastifyRequest<Id>, user: StoredUser): Promise<StoredConnection>;
-  open(connection: StoredConnection, timeoutMs?: number): Adapter;
+  open(connection: StoredConnection, options?: OpenOptions): Adapter;
 }
 
 const ref = ({ db, schema, name }: { db: string; schema?: string; name: string }): ObjectRef => ({ database: db, schema, name });
@@ -31,7 +32,7 @@ export function dataRoutes(app: FastifyInstance, ctx: AppContext, { authorized, 
   async function access(req: FastifyRequest<Id>, timeoutMs?: number) {
     const user = await requireUser(ctx, req);
     const connection = await authorized(req, user);
-    return { user, connection, adapter: open(connection, timeoutMs) };
+    return { user, connection, adapter: open(connection, { timeoutMs }) };
   }
 
   /** Les lecteurs consultent et exportent, ils n'écrivent pas. */

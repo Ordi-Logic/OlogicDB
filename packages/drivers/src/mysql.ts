@@ -1,8 +1,10 @@
 import mysql from 'mysql2/promise';
+import { sqlBuilder } from './builder';
+import { cancellable, collector, queryTimeout, toTables } from './run';
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { sqlData, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef } from './types';
+import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `\`${id.replaceAll('`', '``')}\``;
 const BINARY = /blob|binary|^bit|geometry|point|polygon|linestring/i;
@@ -15,6 +17,7 @@ const dialect: Dialect = {
   likeSpecials: /[\\%_]/g,
   readOnly: (c) => BINARY.test(c.type),
   // Chaque valeur arrive en octets : texte, sauf pour les colonnes binaires et les petits entiers.
+  literal: (v) => `'${v.replaceAll('\\', '\\\\').replaceAll("'", "''")}'`,
   decode: (value, c) => {
     const bytes = value as Buffer;
     if (BINARY.test(c.type)) return bytes;
@@ -84,13 +87,51 @@ function describer(engine: ConnectionConfig['engine']) {
   };
 }
 
+/** Types de colonne dont le jeu de caractères « binaire » désigne réellement des octets. */
+const BYTE_TYPES = new Set([16, 249, 250, 251, 252, 253, 254, 255]);
+const SMALL_INTEGERS = new Set([1, 2, 3, 9]);
+
+function execute(conn: mysql.Connection, text: string, maxRows: number): Promise<RawSet[]> {
+  const collect = collector(maxRows);
+  const sets: RawSet[] = [];
+  let fields: mysql.FieldPacket[] | undefined;
+  const decode = (value: Buffer | null, i: number): RawValue => {
+    if (value === null) return null;
+    const field = fields![i]!;
+    if (field.characterSet === 63 && BYTE_TYPES.has(field.columnType!)) return value;
+    const string = value.toString('utf8');
+    return SMALL_INTEGERS.has(field.columnType!) ? Number(string) : string;
+  };
+  return new Promise((resolve, reject) => {
+    // Interface à événements : les lignes ne sont pas toutes gardées en mémoire.
+    const callbackStyle = (conn as unknown as { connection: import('mysql2').Connection }).connection;
+    const query = callbackStyle.query({
+      sql: text,
+      rowsAsArray: true,
+      typeCast: (field: import('mysql2').TypeCastField) => field.buffer(),
+    });
+    query.on('fields', (next: mysql.FieldPacket[] | undefined) => {
+      fields = next;
+      if (next) sets.push(collect.set(next.map((f) => f.name)));
+    });
+    query.on('result', (row: unknown) => {
+      if (Array.isArray(row)) collect.add(sets.at(-1)!, (row as (Buffer | null)[]).map(decode));
+      // L'accusé de fin d'une procédure suit ses résultats : on ne l'affiche que seul.
+      else if (!sets.length) sets.push({ columns: [], rows: [], truncated: false, affected: (row as mysql.ResultSetHeader).affectedRows });
+    });
+    query.on('error', reject);
+    query.on('end', () => resolve(sets));
+  });
+}
+
 /** MySQL et MariaDB. */
 export function mysqlAdapter(config: ConnectionConfig): Adapter {
   const describe = describer(config.engine);
-  const timeout = config.timeoutMs ?? TIMEOUT_MS;
+  const timeout = queryTimeout(config);
 
-  async function session<T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>, raw = false): Promise<T> {
+  const connect = async (database?: string) => {
     const conn = await mysql.createConnection({
+      database: database || undefined,
       host: config.host,
       port: config.port ?? 3306,
       user: config.username,
@@ -99,6 +140,11 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
       connectTimeout: TIMEOUT_MS,
     });
     conn.on('error', () => {});
+    return conn;
+  };
+
+  async function session<T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>, raw = false): Promise<T> {
+    const conn = await connect();
     try {
       // En mode non strict, le serveur tronquerait silencieusement une valeur invalide.
       if (write) await conn.query("set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')");
@@ -123,8 +169,41 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     return session('', false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
+  const sql = { dialect, describe, session: <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => session(database, write, fn, true) };
+
   return {
-    ...sqlData({ dialect, describe, session: (database, write, fn) => session(database, write, fn, true) }),
+    ...sqlData(sql),
+    ...sqlBuilder(sql),
+
+    async runQuery(database, text, { maxRows, signal }) {
+      const conn = await connect(database);
+      try {
+        const cancel = async () => {
+          const other = await connect();
+          await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
+        };
+        // Le délai du pilote ne s'applique pas aux requêtes en flux : on tue la requête nous-mêmes.
+        const deadline = AbortSignal.timeout(timeout);
+        const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
+        return await cancellable(stop, cancel, () => execute(conn, text, maxRows)).catch((err) => {
+          if (deadline.aborted) throw new Error(`Query timeout (${timeout / 1000} s)`);
+          throw err;
+        });
+      } finally {
+        await conn.end().catch(() => conn.destroy());
+      }
+    },
+
+    listColumns: (database) =>
+      run(async (q) =>
+        toTables(
+          await q(
+            `select table_name as t, column_name as c from information_schema.columns
+              where table_schema = ? order by 1, ordinal_position limit 20000`,
+            [database],
+          ),
+        ),
+      ),
 
     test: () => run(async (q) => (await q<{ v: string }>('select version() as v'))[0]!.v),
 

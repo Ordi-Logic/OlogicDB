@@ -10,11 +10,24 @@ import { remote } from '../remote';
 import { resolveSqlitePath } from '../sqlitePath';
 import type { StoredConnection, StoredUser } from '../store';
 import { dataRoutes } from './data';
+import { queryRoutes } from './query';
 
-const publicConnection = ({ passwordEnc, ...c }: StoredConnection): Connection => ({ ...c, hasPassword: !!passwordEnc });
-const summary = ({ id, name, engine }: StoredConnection): ConnectionSummary => ({ id, name, engine });
+const publicConnection = ({ passwordEnc, readPasswordEnc, ...c }: StoredConnection): Connection => ({
+  ...c,
+  readUsername: c.readUsername ?? '',
+  hasPassword: !!passwordEnc,
+  hasReadPassword: !!readPasswordEnc,
+});
+
+/** Un lecteur ne saisit des requêtes que si la base elle-même l'empêche d'écrire. */
+export const canQuery = (user: StoredUser, c: StoredConnection) =>
+  user.role !== 'reader' || c.engine === 'sqlite' || !!c.readUsername;
 
 type Id = { Params: { id: string } };
+export interface OpenOptions {
+  timeoutMs?: number;
+  readOnly?: boolean;
+}
 
 export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   const canAccess = (user: StoredUser, c: StoredConnection) => user.role === 'admin' || c.userIds.includes(user.id);
@@ -25,24 +38,39 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     return connection;
   }
 
-  /** Construit l'enregistrement à partir de la saisie, en conservant le mot de passe quand c'est sûr. */
+  /** Construit l'enregistrement à partir de la saisie, en conservant les mots de passe quand c'est sûr. */
   function build(body: unknown, id: string, previous: StoredConnection | null): StoredConnection {
-    const { password, ...data } = connectionSchema.parse(body);
-    let passwordEnc = password ? ctx.vault.encrypt(password, id) : null;
-    if (password === undefined && previous?.passwordEnc) {
-      // Sans cela, changer l'hôte enverrait le mot de passe enregistré à un autre serveur.
-      const target = ['engine', 'host', 'port', 'username', 'srv', 'tls', 'tlsVerify'] as const;
+    const { password, readPassword, ...data } = connectionSchema.parse(body);
+
+    // Sans cela, changer l'hôte enverrait un mot de passe enregistré à un autre serveur.
+    function secret(given: string | undefined, kept: string | null | undefined, user: 'username' | 'readUsername', context: string) {
+      if (given !== undefined) return given ? ctx.vault.encrypt(given, context) : null;
+      if (!previous || !kept) return null;
+      const target = ['engine', 'host', 'port', user, 'srv', 'tls', 'tlsVerify'] as const;
       if (target.some((k) => data[k] !== previous[k])) throw new HttpError(400, 'password_required');
-      passwordEnc = previous.passwordEnc;
+      return kept;
     }
-    return { ...data, id, passwordEnc };
+
+    return {
+      ...data,
+      id,
+      passwordEnc: secret(password, previous?.passwordEnc, 'username', id),
+      readPasswordEnc: data.readUsername ? secret(readPassword, previous?.readPasswordEnc, 'readUsername', `${id}:read`) : null,
+    };
   }
 
-  function open(c: StoredConnection, timeoutMs?: number): Adapter {
+  function open(c: StoredConnection, { timeoutMs, readOnly = false }: OpenOptions = {}): Adapter {
+    const decrypt = (value: string | null | undefined, context: string) => (value ? ctx.vault.decrypt(value, context) : '');
+    // En lecture seule : le compte dédié quand il existe (SQLite ouvre le fichier sans droit d'écriture).
+    const account =
+      readOnly && c.readUsername
+        ? { username: c.readUsername, password: decrypt(c.readPasswordEnc, `${c.id}:read`) }
+        : { username: c.username, password: decrypt(c.passwordEnc, c.id) };
     const config: ConnectionConfig = {
       ...c,
+      ...account,
+      readOnly,
       timeoutMs,
-      password: c.passwordEnc ? ctx.vault.decrypt(c.passwordEnc, c.id) : '',
       file: c.engine === 'sqlite' ? resolveSqlitePath(c.file, ctx.env.sqliteDirs, ctx.env.dataDir) : '',
     };
     return createAdapter(config);
@@ -61,7 +89,10 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/connections', async (req) => {
     const user = await requireUser(ctx, req);
     const all = await ctx.repo().listConnections();
-    return user.role === 'admin' ? all.map(publicConnection) : all.filter((c) => canAccess(user, c)).map(summary);
+    const summary = (c: StoredConnection): ConnectionSummary => ({ id: c.id, name: c.name, engine: c.engine, canQuery: canQuery(user, c) });
+    return user.role === 'admin'
+      ? all.map((c) => ({ ...publicConnection(c), canQuery: true }))
+      : all.filter((c) => canAccess(user, c)).map(summary);
   });
 
   app.post('/api/connections', async (req) => {
@@ -89,12 +120,18 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     const { id } = z.object({ id: z.string().optional() }).parse(req.body);
     const previous = id ? await find(id) : null;
     const connection = build(req.body, previous?.id ?? 'test', previous);
-    return remote(async () => ({ version: await open(connection).test() }));
+    return remote(async () => {
+      const version = await open(connection).test();
+      // Le compte de lecture est vérifié aussi : une erreur ici bloquerait les lecteurs.
+      if (connection.readUsername && connection.engine !== 'sqlite') await open(connection, { readOnly: true }).test();
+      return { version };
+    });
   });
 
   const query = z.object({ db: z.string().min(1), schema: z.string().optional(), name: z.string().optional() });
 
   dataRoutes(app, ctx, { authorized, open });
+  queryRoutes(app, ctx, { authorized, open });
 
   app.get<Id>('/api/connections/:id/databases', async (req) => {
     const adapter = await explore(req);

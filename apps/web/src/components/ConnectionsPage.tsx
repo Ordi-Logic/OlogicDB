@@ -7,7 +7,7 @@ import { api } from '../api';
 import { ErrorMessage, Field } from './ui';
 
 const empty: ConnectionInput = {
-  name: '', engine: 'postgres', host: 'localhost', port: 5432, username: '', database: '', file: '',
+  name: '', engine: 'postgres', host: 'localhost', port: 5432, username: '', readUsername: '', database: '', file: '',
   tls: false, tlsVerify: true, srv: false, userIds: [],
 };
 
@@ -16,12 +16,12 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
   const client = useQueryClient();
   const [form, setForm] = useState<ConnectionInput>(() => {
     if (!connection) return empty;
-    const { id: _, hasPassword: __, ...data } = connection;
+    const { id: _, hasPassword: __, hasReadPassword: ___, ...data } = connection;
     return data;
   });
   const users = useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/users') });
   // Champ vide : à la mise à jour, le serveur conserve le mot de passe enregistré.
-  const body = { ...form, password: form.password || undefined, port: form.port || undefined };
+  const body = { ...form, password: form.password || undefined, readPassword: form.readPassword || undefined, port: form.port || undefined };
 
   const test = useMutation({
     mutationFn: () => api<{ version: string }>('/connections/test', 'POST', { ...body, id: connection?.id }),
@@ -40,7 +40,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
     setForm({ ...form, ...patch });
     test.reset();
   };
-  const text = (key: 'name' | 'host' | 'username' | 'password' | 'database' | 'file') => ({
+  const text = (key: 'name' | 'host' | 'username' | 'password' | 'readUsername' | 'readPassword' | 'database' | 'file') => ({
     value: form[key] ?? '',
     onChange: (e: ChangeEvent<HTMLInputElement>) => set({ [key]: e.target.value }),
   });
@@ -92,6 +92,14 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
           {check('tls')}
           {form.tls && check('tlsVerify')}
           {mongo && check('srv')}
+          <fieldset>
+            <legend>{t('connections.readAccount')}</legend>
+            <small>{t('connections.readAccountHelp')}</small>
+            <Field label={t('connections.readUsername')}><input {...text('readUsername')} autoComplete="off" /></Field>
+            <Field label={t('connections.readPassword')} help={connection?.hasReadPassword ? t('connections.keepPassword') : undefined}>
+              <input {...text('readPassword')} type="password" autoComplete="new-password" />
+            </Field>
+          </fieldset>
         </>
       )}
       <fieldset>
