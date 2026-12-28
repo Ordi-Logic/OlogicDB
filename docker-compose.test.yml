@@ -36,6 +36,16 @@ services:
     ports: ['127.0.0.1:57017:27017']
     tmpfs: [/data/db]
     healthcheck: { test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping")'], interval: 3s, retries: 60 }
+  # Jeu de répliques à un membre : transactions et change streams.
+  mongodb-rs:
+    image: mongo:7
+    command: ['--replSet', 'rs0', '--wiredTigerCacheSizeGB', '0.25']
+    ports: ['127.0.0.1:57018:27017']
+    tmpfs: [/data/db]
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'try { rs.status() } catch { rs.initiate({ _id: "rs0", members: [{ _id: 0, host: "127.0.0.1:27017" }] }) } if (!db.hello().isWritablePrimary) quit(1)']
+      interval: 3s
+      retries: 60
   openldap:
     image: osixia/openldap:1.5.0
     environment: { LDAP_DOMAIN: example.org, LDAP_ADMIN_PASSWORD: Test_pass_123, LDAP_TLS_VERIFY_CLIENT: never }

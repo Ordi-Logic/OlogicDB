@@ -1,4 +1,4 @@
-import type { AdminOp, BuilderSpec, DbObject, DbUser, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { AdminOp, BuilderSpec, DbObject, DbUser, MongoCollectionList, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -13,6 +13,8 @@ export interface ConnectionConfig {
   tlsVerify: boolean;
   srv: boolean;
   timeoutMs?: number;
+  /** MongoDB : URI brute, à la place de l'hôte et du port. */
+  uri?: string;
   /** SQLite : ouvrir le fichier en lecture seule. Les autres moteurs s'appuient sur le compte utilisé. */
   readOnly?: boolean;
 }
@@ -97,7 +99,14 @@ export interface AdminAccess {
 /** SQL : valeurs par colonne. MongoDB : valeurs à interpréter, ou document en Extended JSON. */
 export type ImportRow = Record<string, Scalar> | { document: string };
 
+/** Moteurs à documents : ce que le modèle tables et colonnes ne couvre pas. */
+export interface DocumentAccess {
+  /** Collections et vues d'une base, avec de quoi construire l'arbre. */
+  collections(database: string): Promise<MongoCollectionList>;
+}
+
 export interface Adapter extends DataAccess, QueryAccess, AdminAccess {
+  documents?: DocumentAccess;
   /** Retourne la version du serveur. */
   test(): Promise<string>;
   listDatabases(): Promise<string[]>;

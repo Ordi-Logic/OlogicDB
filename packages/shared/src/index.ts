@@ -44,20 +44,27 @@ export const connectionSchema = z
     tlsVerify: z.boolean().default(true),
     /** MongoDB : enregistrement DNS SRV (mongodb+srv). */
     srv: z.boolean().default(false),
+    /** MongoDB : saisie par URI brute. */
+    useUri: z.boolean().default(false),
+    /** Absente à la mise à jour : l'URI enregistrée est conservée. Jamais renvoyée en clair. */
+    uri: z.string().trim().max(4096).regex(/^(mongodb(\+srv)?:\/\/\S+)?$/).optional(),
     userIds: z.array(z.string()).default([]),
     /** L'assistant IA peut recevoir le schéma de cette connexion. */
     ai: z.boolean().default(false),
   })
   .superRefine((c, ctx) => {
     const required = c.engine === 'sqlite' ? 'file' : 'host';
-    if (!c[required]) ctx.addIssue({ code: 'custom', path: [required], message: 'required' });
+    if (c.useUri && c.engine !== 'mongodb') ctx.addIssue({ code: 'custom', path: ['useUri'], message: 'unsupported' });
+    else if (!c.useUri && !c[required]) ctx.addIssue({ code: 'custom', path: [required], message: 'required' });
   });
 export type ConnectionInput = z.input<typeof connectionSchema>;
-export type ConnectionData = Omit<z.output<typeof connectionSchema>, 'password' | 'readPassword'>;
+export type ConnectionData = Omit<z.output<typeof connectionSchema>, 'password' | 'readPassword' | 'uri'>;
 export interface Connection extends ConnectionData {
   id: string;
   hasPassword: boolean;
   hasReadPassword: boolean;
+  /** URI enregistrée, secrets remplacés par `***`. */
+  uriMasked?: string;
 }
 
 const scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);

@@ -3,6 +3,7 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AdminOp, ConnectionSummary, User } from '@ologicdb/shared';
 import { api } from '../api';
+import { useStored } from '../useStored';
 import { signOut } from '../session';
 import { AccountPage } from './AccountPage';
 import { AdminTab } from './AdminTab';
@@ -16,14 +17,14 @@ import { Icon } from './Icon';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
 import { QueryTab } from './QueryTab';
-import { Tree, type DatabaseTarget, type ObjectTarget, type Tool } from './Tree';
+import { Tree, type DatabaseTarget, type ObjectSection, type ObjectTarget, type Tool } from './Tree';
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
 type Page = 'home' | 'connections' | 'users' | 'authentication' | 'assistant' | 'audit' | 'account';
 
 type Tab = { id: string; title: string; connectionId: string } & (
-  | { kind: 'object'; target: ObjectTarget }
+  | { kind: 'object'; target: ObjectTarget; section: ObjectSection }
   | { kind: 'query'; target: DatabaseTarget; initial?: string }
   | { kind: 'builder'; target: DatabaseTarget }
   | { kind: 'admin'; target: DatabaseTarget }
@@ -38,6 +39,7 @@ export function Shell({ user }: { user: User }) {
   const [tabs, setTabs] = useState<Tab[]>([]);
   const sequence = useRef(0);
   const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('sidebar')) || 280));
+  const [collapsed, setCollapsed] = useStored('sidebar-collapsed', false);
   const connections = useQuery({ queryKey: ['connections'], queryFn: () => api<ConnectionSummary[]>('/connections') });
 
   const logout = useMutation({
@@ -49,11 +51,14 @@ export function Shell({ user }: { user: User }) {
     setTabs((current) => (current.some((x) => x.id === tab.id) ? current : [...current, tab]));
     setActive(tab.id);
   };
-  const openObject = (target: ObjectTarget) =>
-    show({
-      kind: 'object', target, title: target.name, connectionId: target.connectionId,
-      id: JSON.stringify([target.connectionId, target.database, target.schema, target.name]),
-    });
+  /** Sans section, un onglet déjà ouvert reste comme on l'a laissé. */
+  const openObject = (target: ObjectTarget, section?: ObjectSection) => {
+    const id = JSON.stringify([target.connectionId, target.database, target.schema, target.name]);
+    show({ kind: 'object', target, section: section ?? 'data', title: target.name, connectionId: target.connectionId, id });
+    if (section) setSection(id, section);
+  };
+  const setSection = (id: string, section: ObjectSection) =>
+    setTabs((current) => current.map((x) => (x.id === id && x.kind === 'object' ? { ...x, section } : x)));
   /** Avec `initial`, un nouvel onglet à chaque fois ; sinon l'onglet existant de la base est repris. */
   const openTool = (kind: Tool, target: DatabaseTarget, initial?: string) =>
     show({
@@ -107,11 +112,28 @@ export function Shell({ user }: { user: User }) {
   const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'authentication', 'assistant', 'audit', ...own] : ['home', ...own];
   // Une connexion supprimée ne doit plus garder d'onglet ouvert.
   const visible = tabs.filter((x) => connections.data?.some((c) => c.id === x.connectionId));
+  const current = visible.find((x) => x.id === active);
+  const activeObject =
+    current?.kind === 'object'
+      ? { connectionId: current.connectionId, database: current.target.database, name: current.target.name, section: current.section }
+      : null;
+  // Des onglets de plusieurs bases se distinguent par leur nom.
+  const severalDatabases = new Set(visible.filter((x) => x.kind === 'object').map((x) => JSON.stringify([x.connectionId, x.target.database]))).size > 1;
+  const tabTitle = (tab: Tab) => (tab.kind === 'object' && severalDatabases ? `${tab.title} · ${tab.target.database}` : tab.title);
   const canQuery = (id: string) => !!connections.data?.find((c) => c.id === id)?.canQuery;
 
   return (
-    <div className="shell" style={{ gridTemplateColumns: `${width}px 5px minmax(0, 1fr)` }}>
-      <aside>
+    <div className="shell" style={{ gridTemplateColumns: collapsed ? '48px 0 minmax(0, 1fr)' : `${width}px 5px minmax(0, 1fr)` }}>
+      <aside className={collapsed ? 'collapsed' : undefined}>
+        <button
+          className="icon-button collapse"
+          aria-expanded={!collapsed}
+          title={t(collapsed ? 'nav.showPanel' : 'nav.hidePanel')}
+          aria-label={t(collapsed ? 'nav.showPanel' : 'nav.hidePanel')}
+          onClick={() => setCollapsed(!collapsed)}
+        >
+          <Icon name="panel" />
+        </button>
         <Brand />
         <nav>
           {pages.map((p) => (
@@ -129,7 +151,7 @@ export function Shell({ user }: { user: User }) {
             </button>
           </div>
           <ErrorMessage error={connections.error} />
-          <Tree connections={connections.data ?? []} onOpen={openObject} onTool={openTool} canWrite={user.role !== 'reader'} />
+          <Tree connections={connections.data ?? []} userId={user.id} active={activeObject} onOpen={openObject} onTool={openTool} canWrite={user.role !== 'reader'} />
         </section>
         <footer>
           <Preferences onChange={(p) => void api('/me/preferences', 'PATCH', p).catch(() => {})} />
@@ -157,9 +179,15 @@ export function Shell({ user }: { user: User }) {
         {visible.length > 0 && (
           <div className="tabs">
             {visible.map((tab) => (
-              <span key={tab.id} className={active === tab.id ? 'tab active' : 'tab'}>
-                <button onClick={() => setActive(tab.id)}>{tab.title}</button>
-                <button aria-label={`${t('common.close')} ${tab.title}`} onClick={() => close(tab.id)}><Icon name="close" /></button>
+              <span
+                key={tab.id}
+                className={active === tab.id ? 'tab active' : 'tab'}
+                // Clic du milieu : fermer, sans le défilement automatique du navigateur.
+                onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+                onAuxClick={(e) => e.button === 1 && close(tab.id)}
+              >
+                <button onClick={() => setActive(tab.id)}>{tabTitle(tab)}</button>
+                <button aria-label={`${t('common.close')} ${tabTitle(tab)}`} onClick={() => close(tab.id)}><Icon name="close" /></button>
               </span>
             ))}
           </div>
@@ -186,7 +214,7 @@ export function Shell({ user }: { user: User }) {
         {visible.map((tab) => (
           <div key={tab.id} className="page object" hidden={active !== tab.id}>
             {tab.kind === 'object' && (
-              <ObjectPage target={tab.target} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
+              <ObjectPage target={tab.target} section={tab.section} onSection={(section) => setSection(tab.id, section)} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
             )}
             {tab.kind === 'admin' && (
               <AdminTab target={tab.target} isAdmin={user.role === 'admin'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />

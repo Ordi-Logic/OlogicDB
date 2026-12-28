@@ -9,7 +9,7 @@ Disponible :
 - assistant d'installation, configuration stockée dans SQLite ou MongoDB ;
 - login local, LDAP / Active Directory et SSO (OpenID Connect), rôles (administrateur, éditeur, lecteur), accès attribué connexion par connexion ;
 - gestionnaire de connexions (mots de passe chiffrés), test de connexion ;
-- explorateur bases → schémas → tables/collections → colonnes, index, clés ;
+- explorateur bases → schémas → tables/collections → colonnes, index, clés ; pour MongoDB, arbre propre aux collections, vues et buckets GridFS ;
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
 - éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
 - constructeur visuel : jointures, filtres, tri, agrégats ;
@@ -62,6 +62,12 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **Droits** : les niveaux « lecture », « lecture et écriture » et « tous les droits » portent sur la base affichée. Sous PostgreSQL ils couvrent les schémas existants et les tables que créera ensuite le compte de la connexion.
 - Les clés étrangères et les schémas se gèrent dans l'éditeur de requêtes.
 
+## MongoDB
+
+- **Connexion** : par hôte et identifiants, ou par URI (`mongodb://`, `mongodb+srv://`). L'URI est chiffrée et n'est réaffichée qu'avec le mot de passe masqué. Les clients sont réutilisés puis fermés après 5 minutes d'inactivité.
+- **Arbre** : les vues sont rangées sous leur source ; `X.files` et `X.chunks` forment un bucket ; les collections `system.*` et `_trash_*` sont masquées par défaut. Le filtre porte sur les noms des bases, collections et vues. Le dépliage est mémorisé par connexion, dans le navigateur.
+- **Compte aux droits limités** à certaines collections : MongoDB ne donne que leurs noms, les vues restent alors à la racine.
+
 ## Assistant IA
 
 Désactivé par défaut. Un administrateur l'active dans l'onglet **Assistant IA**, puis connexion par connexion. Il apparaît alors dans l'éditeur de requêtes pour les utilisateurs qui peuvent saisir des requêtes.
@@ -78,7 +84,7 @@ Les questions posées sont inscrites au journal. La clé d'API est chiffrée com
 - Une ligne n'est modifiable que si la table a une clé primaire ou une contrainte d'unicité sur des colonnes non nulles.
 - Les vues sont en lecture seule.
 - Les colonnes binaires et géométriques, ainsi que les textes de plus de 20 000 caractères, ne sont pas modifiables.
-- MongoDB : dans un champ modifié, la distinction entre entier et réel suit la saisie (les champs non modifiés conservent leur type).
+- MongoDB : les documents sont en Extended JSON. Un nombre ordinaire est un entier 32 bits ou un réel ; les autres types gardent leur enveloppe (`{"$numberLong": "…"}`, `{"$numberDecimal": "…"}`, `{"$numberDouble": "2.0"}`…). Un entier au-delà de 2^53 écrit sans enveloppe est refusé.
 - En SQL, une modification remplace les colonnes saisies même si quelqu'un d'autre les a changées entre-temps ; MongoDB signale le conflit.
 - Un export est limité à 100 000 lignes.
 
@@ -129,7 +135,7 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 |---|---|
 | `npm run typecheck`, `npm run lint` | contrôles statiques |
 | `npm test` | tests sans serveur externe (SQLite) |
-| `npm run test:db:up` puis `npm run test:integration` | les six moteurs, OpenLDAP et Dex, dans des conteneurs jetables (prévoir 3 Go de mémoire libre) |
+| `npm run test:db:up` puis `npm run test:integration` | les six moteurs (MongoDB seul et en jeu de répliques), OpenLDAP et Dex, dans des conteneurs jetables (prévoir 3 Go de mémoire libre) |
 | `npm run test:db:down` | supprime ces conteneurs |
 | `npm run test:e2e` | parcours dans Chromium (`npx playwright install chromium` au préalable) |
 | `npm run test:e2e:integration` | idem, avec MongoDB, LDAP et SSO (conteneurs de test démarrés) |

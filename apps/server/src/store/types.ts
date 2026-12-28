@@ -9,6 +9,7 @@ export interface StoredConnection extends ConnectionData {
   id: string;
   passwordEnc: string | null;
   readPasswordEnc: string | null;
+  uriEnc?: string | null;
 }
 export interface StoredQuery extends SavedQuery {
   userId: string;

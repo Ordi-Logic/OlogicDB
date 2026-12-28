@@ -3,6 +3,8 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CAPABILITIES, type ConnectionSummary, type DbObject, type Engine, type ObjectDescription } from '@ologicdb/shared/model';
 import { api } from '../api';
+import { useStored } from '../useStored';
+import { MongoTree, type ActiveObject } from './mongo/MongoTree';
 import { Icon, type IconName } from './Icon';
 import { ErrorMessage } from './ui';
 
@@ -15,6 +17,8 @@ export interface ObjectTarget {
   name: string;
   kind: DbObject['kind'];
 }
+
+export type ObjectSection = 'data' | 'structure';
 
 export interface DatabaseTarget {
   connectionId: string;
@@ -40,11 +44,14 @@ interface NodeProps {
   onSelect?: () => void;
   selectLabel?: string;
   actions?: ReactNode;
+  /** Dépliage mémorisé par l'appelant. */
+  expanded?: [boolean, (open: boolean) => void];
 }
 
-function Node({ icon, label, hint, children, onSelect, selectLabel, actions }: NodeProps) {
+function Node({ icon, label, hint, children, onSelect, selectLabel, actions, expanded }: NodeProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const local = useState(false);
+  const [open, setOpen] = expanded ?? local;
   return (
     <li>
       <div className="node">
@@ -105,15 +112,20 @@ function ObjectParts({ target, documents }: { target: ObjectTarget; documents: b
 
 interface TreeProps {
   connections: ConnectionSummary[];
-  onOpen: (o: ObjectTarget) => void;
+  userId: string;
+  active: ActiveObject | null;
+  onOpen: (o: ObjectTarget, section?: ObjectSection) => void;
   onTool: (tool: Tool, target: DatabaseTarget) => void;
   /** L'utilisateur peut modifier la structure. */
   canWrite: boolean;
 }
 export type Tool = 'query' | 'builder' | 'admin';
 
-export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
+export function Tree({ connections, userId, active, onOpen, onTool, canWrite }: TreeProps) {
   const { t } = useTranslation();
+  const [opened, setOpened] = useStored<Record<string, boolean>>(`tree:${userId}`, {});
+  const toolsFor = (c: ConnectionSummary) =>
+    (['query', 'builder', 'admin'] as const).filter((tool) => (tool === 'query' ? c.canQuery : tool === 'builder' || canWrite));
 
   function objects(c: ConnectionSummary, database: string, schema?: string) {
     return (
@@ -142,8 +154,16 @@ export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
   return (
     <ul className="tree">
       {connections.map((c) => (
-        <Node key={c.id} icon="connections" label={c.name} hint={c.engine}>
-          {() => (
+        <Node
+          key={c.id}
+          icon="connections"
+          label={c.name}
+          hint={c.engine}
+          expanded={[!!opened[c.id], (open) => setOpened((current) => ({ ...current, [c.id]: open }))]}
+        >
+          {() => c.engine === 'mongodb' ? (
+            <MongoTree connection={c} userId={userId} active={active} onOpen={onOpen} onTool={onTool} tools={toolsFor(c)} />
+          ) : (
             <Loaded
               queryKey={['tree', c.id, 'databases']}
               queryFn={() => api<string[]>(`/connections/${c.id}/databases`)}
@@ -152,9 +172,7 @@ export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
                   key={database}
                   icon="database"
                   label={database}
-                  actions={(['query', 'builder', 'admin'] as const)
-                    .filter((tool) => (tool === 'query' ? c.canQuery : tool === 'builder' || canWrite))
-                    .map((tool) => (
+                  actions={toolsFor(c).map((tool) => (
                       <button
                         key={tool}
                         className="node-action"

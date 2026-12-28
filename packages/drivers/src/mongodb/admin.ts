@@ -1,10 +1,8 @@
-import { EJSON } from 'bson';
-import type { Document, MongoClient } from 'mongodb';
+import type { Document } from 'mongodb';
 import type { AdminOp, DbUser, GrantLevel } from '@ologicdb/shared';
-import { parseValue, relaxed } from './mongodbData';
-import { DataError, type AdminAccess, type ImportRow } from './types';
-
-type Run = <T>(fn: (client: MongoClient) => Promise<T>) => Promise<T>;
+import { DataError, type AdminAccess, type ImportRow } from '../types';
+import type { Run } from './client';
+import { parse, parseValue, stringify } from './ejson';
 
 const ROLES: Record<GrantLevel, string> = { read: 'read', write: 'readWrite', all: 'dbOwner' };
 const BATCH = 1000;
@@ -18,7 +16,7 @@ interface Step {
 function parsePipeline(text: string): Document[] {
   let value: unknown;
   try {
-    value = EJSON.parse(text, { relaxed: true });
+    value = parse(text);
   } catch (err) {
     throw new DataError('invalid_document', (err as Error).message);
   }
@@ -82,7 +80,7 @@ function toDocument(row: ImportRow, index: number): Document {
     );
   }
   try {
-    const doc = EJSON.parse(row.document, { relaxed: false }) as Document;
+    const doc = parse(row.document) as Document;
     if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('object expected');
     return doc;
   } catch (err) {
@@ -95,7 +93,7 @@ export function mongoAdmin(run: Run, authDb: string): AdminAccess {
     async planAdmin(database, op) {
       const steps = commands(database, authDb, op);
       return {
-        statements: steps.map((s) => `// ${s.database}\n${relaxed(s.shown ?? s.command)}`),
+        statements: steps.map((s) => `// ${s.database}\n${stringify(s.shown ?? s.command)}`),
         execute: () =>
           run(async (c) => {
             for (const { database: target, command } of steps) await c.db(target).command(command);

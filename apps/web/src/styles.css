@@ -99,6 +99,20 @@ main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .node .toggle { width: 20px; flex: none; justify-content: center; color: var(--muted); }
 .node-label .icon { color: var(--accent); }
 .node small { margin-left: 6px; }
+.node.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--orange); }
+.node .kind-database .icon { color: var(--muted); }
+.node .kind-view .icon { color: light-dark(#7c3aed, #b197fc); }
+.node .kind-bucket .icon { color: light-dark(#a16207, #fbbf24); }
+.node .kind-timeseries .icon { color: light-dark(#0f766e, var(--cyan)); }
+.badge { border: 1px solid var(--border); border-radius: 6px; padding: 0 5px; font-size: 0.72rem; }
+.tree li.wrap { white-space: normal; }
+.tree-tools { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
+.tree-tools input[type='search'] { width: 100%; min-width: 0; }
+.shell > aside > .collapse { align-self: flex-end; flex: none; }
+.shell > aside.collapsed { padding: 8px 6px; align-items: center; }
+.shell > aside.collapsed > :not(.collapse) { display: none; }
+.shell > aside.collapsed > .collapse { align-self: center; }
+.shell > aside.collapsed + .resizer { visibility: hidden; }
 
 .scroll { overflow-x: auto; margin: 8px 0 16px; }
 table { border-collapse: collapse; background: var(--surface); }

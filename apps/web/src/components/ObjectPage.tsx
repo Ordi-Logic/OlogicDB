@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 import { AdminDialog, type AdminRequest } from './AdminDialog';
 import { useTranslation } from 'react-i18next';
 import { DataTab } from './DataTab';
-import { describeQuery, type ObjectTarget } from './Tree';
+import { describeQuery, type ObjectSection, type ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
 function Table({ title, head, rows }: { title: string; head: string[]; rows: ReactNode[][] }) {
@@ -122,16 +122,24 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
   );
 }
 
-export function ObjectPage({ target, canWrite, onChanged }: { target: ObjectTarget; canWrite: boolean; onChanged: Changed }) {
+interface PageProps {
+  target: ObjectTarget;
+  section: ObjectSection;
+  onSection: (section: ObjectSection) => void;
+  canWrite: boolean;
+  onChanged: Changed;
+}
+
+export function ObjectPage({ target, section: view, onSection: setView, canWrite, onChanged }: PageProps) {
   const { t } = useTranslation();
-  const [view, setView] = useState<'data' | 'structure'>('data');
+  const { documents } = CAPABILITIES[target.engine];
   return (
     <>
       <h2>{target.name}</h2>
       <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
       <div className="actions views">
         {(['data', 'structure'] as const).map((v) => (
-          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{t(`views.${v}`)}</button>
+          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{t(documents && v === 'data' ? 'mongo.documents' : `views.${v}`)}</button>
         ))}
       </div>
       {view === 'data' ? <DataTab target={target} canWrite={canWrite} /> : <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}

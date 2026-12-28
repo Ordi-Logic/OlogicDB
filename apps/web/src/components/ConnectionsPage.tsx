@@ -8,7 +8,7 @@ import { ErrorMessage, Field } from './ui';
 
 const empty: ConnectionInput = {
   name: '', engine: 'postgres', host: 'localhost', port: 5432, username: '', readUsername: '', database: '', file: '',
-  tls: false, tlsVerify: true, srv: false, userIds: [], ai: false,
+  tls: false, tlsVerify: true, srv: false, useUri: false, userIds: [], ai: false,
 };
 
 function ConnectionForm({ connection, onDone }: { connection: Connection | null; onDone: () => void }) {
@@ -16,12 +16,12 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
   const client = useQueryClient();
   const [form, setForm] = useState<ConnectionInput>(() => {
     if (!connection) return empty;
-    const { id: _, hasPassword: __, hasReadPassword: ___, ...data } = connection;
+    const { id: _, hasPassword: __, hasReadPassword: ___, uriMasked: ____, ...data } = connection;
     return data;
   });
   const users = useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/users') });
   // Champ vide : à la mise à jour, le serveur conserve le mot de passe enregistré.
-  const body = { ...form, password: form.password || undefined, readPassword: form.readPassword || undefined, port: form.port || undefined };
+  const body = { ...form, password: form.password || undefined, uri: form.uri || undefined, readPassword: form.readPassword || undefined, port: form.port || undefined };
 
   const test = useMutation({
     mutationFn: () => api<{ version: string }>('/connections/test', 'POST', { ...body, id: connection?.id }),
@@ -40,7 +40,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
     setForm({ ...form, ...patch });
     test.reset();
   };
-  const text = (key: 'name' | 'host' | 'username' | 'password' | 'readUsername' | 'readPassword' | 'database' | 'file') => ({
+  const text = (key: 'name' | 'host' | 'username' | 'password' | 'uri' | 'readUsername' | 'readPassword' | 'database' | 'file') => ({
     value: form[key] ?? '',
     onChange: (e: ChangeEvent<HTMLInputElement>) => set({ [key]: e.target.value }),
   });
@@ -51,6 +51,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
   );
   const sqlite = form.engine === 'sqlite';
   const mongo = form.engine === 'mongodb';
+  const byUri = mongo && !!form.useUri;
 
   return (
     <form
@@ -66,7 +67,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
           value={form.engine}
           onChange={(e) => {
             const engine = e.target.value as Engine;
-            set({ engine, port: DEFAULT_PORTS[engine] });
+            set({ engine, port: DEFAULT_PORTS[engine], useUri: false, uri: '' });
           }}
         >
           {ENGINES.map((v) => <option key={v} value={v}>{v}</option>)}
@@ -76,22 +77,39 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
         <Field label={t('connections.file')} help={t('connections.fileHelp')}><input {...text('file')} required /></Field>
       ) : (
         <>
-          <Field label={t('connections.host')}><input {...text('host')} required /></Field>
-          {!form.srv && (
-            <Field label={t('connections.port')}>
-              <input type="number" min={1} max={65535} value={form.port ?? ''} onChange={(e) => set({ port: Number(e.target.value) || undefined })} />
+          {mongo && (
+            <Field label={t('connections.inputMode')}>
+              <select value={byUri ? 'uri' : 'fields'} onChange={(e) => set({ useUri: e.target.value === 'uri', uri: '' })}>
+                <option value="fields">{t('connections.byFields')}</option>
+                <option value="uri">{t('connections.byUri')}</option>
+              </select>
             </Field>
           )}
-          <Field label={t('connections.username')}><input {...text('username')} autoComplete="off" /></Field>
-          <Field label={t('connections.password')} help={connection?.hasPassword ? t('connections.keepPassword') : undefined}>
-            <input {...text('password')} type="password" autoComplete="new-password" />
-          </Field>
-          <Field label={t(mongo ? 'connections.authSource' : 'connections.database')}>
-            <input {...text('database')} placeholder={mongo ? 'admin' : ''} />
-          </Field>
-          {check('tls')}
-          {form.tls && check('tlsVerify')}
-          {mongo && check('srv')}
+          {byUri ? (
+            <Field label={t('connections.uri')} help={connection?.uriMasked ? t('connections.uriSaved', { uri: connection.uriMasked }) : t('connections.uriHelp')}>
+              {/* Masquée à la saisie : elle contient en général le mot de passe. */}
+              <input {...text('uri')} type="password" autoComplete="new-password" required={!connection?.uriMasked} />
+            </Field>
+          ) : (
+            <>
+            <Field label={t('connections.host')}><input {...text('host')} required /></Field>
+            {!form.srv && (
+              <Field label={t('connections.port')}>
+                <input type="number" min={1} max={65535} value={form.port ?? ''} onChange={(e) => set({ port: Number(e.target.value) || undefined })} />
+              </Field>
+            )}
+            <Field label={t('connections.username')}><input {...text('username')} autoComplete="off" /></Field>
+            <Field label={t('connections.password')} help={connection?.hasPassword ? t('connections.keepPassword') : undefined}>
+              <input {...text('password')} type="password" autoComplete="new-password" />
+            </Field>
+            <Field label={t(mongo ? 'connections.authSource' : 'connections.database')}>
+              <input {...text('database')} placeholder={mongo ? 'admin' : ''} />
+            </Field>
+            {check('tls')}
+            {form.tls && check('tlsVerify')}
+            {mongo && check('srv')}
+            </>
+          )}
           <fieldset>
             <legend>{t('connections.readAccount')}</legend>
             <small>{t('connections.readAccountHelp')}</small>
@@ -164,7 +182,7 @@ export function ConnectionsPage() {
               <tr key={c.id}>
                 <td>{c.name}</td>
                 <td>{c.engine}</td>
-                <td>{c.engine === 'sqlite' ? c.file : `${c.host}${c.port ? `:${c.port}` : ''}`}</td>
+                <td>{c.engine === 'sqlite' ? c.file : c.useUri ? c.uriMasked : `${c.host}${c.port ? `:${c.port}` : ''}`}</td>
                 <td className="actions">
                   <button onClick={() => setEditing(c)}>{t('common.edit')}</button>
                   <button

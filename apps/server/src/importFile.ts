@@ -1,4 +1,4 @@
-import { DataError, type ImportRow } from '@ologicdb/drivers';
+import { DataError, unsafeInteger, type ImportRow } from '@ologicdb/drivers';
 import { IMPORT_MAX_ROWS, type Scalar } from '@ologicdb/shared';
 
 /** RFC 4180 : guillemets doublés, retours à la ligne dans les champs. `null` : champ vide non cité. */
@@ -45,6 +45,9 @@ function fromCsv(content: string): ImportRow[] {
 }
 
 function fromJson(content: string, documents: boolean): ImportRow[] {
+  // Relire ce JSON arrondirait ces entiers sans prévenir.
+  const big = unsafeInteger(content);
+  if (big) throw new DataError('invalid_import', `JSON: ${big}`);
   let value: unknown;
   try {
     value = JSON.parse(content.replace(/^\uFEFF/, ''));
