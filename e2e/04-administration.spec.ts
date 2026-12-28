@@ -103,6 +103,7 @@ test('administration : table, colonnes, index, vue, import et journal', async ({
   await expect(page.getByRole('button', { name: 'Close stock', exact: true })).toHaveCount(0);
   await expect(aside.getByRole('button', { name: 'stock', exact: true })).toHaveCount(0);
 
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Audit log', exact: true }).click();
   await expect(page.getByRole('cell', { name: 'drop table "stock"' })).toBeVisible();
   await expect(page.getByRole('cell', { name: 'csv, 2' })).toBeVisible();

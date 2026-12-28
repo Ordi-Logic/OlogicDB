@@ -25,6 +25,7 @@ test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
   session = await page.context().cookies();
 
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('button', { name: 'New connection' }).click();
   await page.getByLabel('Name').fill('Mongo');
@@ -34,6 +35,7 @@ test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   await page.getByLabel('Password', { exact: true }).fill('Test_pass_123');
   await page.getByRole('button', { name: 'Save' }).click();
 
+  await page.getByRole('button', { name: 'Explorer', exact: true }).click();
   const aside = page.locator('aside');
   await aside.getByRole('button', { name: 'Mongo', exact: true }).click();
   await aside.getByRole('button', { name: 'e2e', exact: true }).click();
@@ -633,6 +635,7 @@ test('serveur MongoDB : état, opérations, comptes et console', async ({ page }
 test('connexion guidée : composée, testée, enregistrée puis relue sans le mot de passe', async ({ page }) => {
   page.on('dialog', (dialog) => void dialog.accept());
   await resume(page);
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('button', { name: 'New connection' }).click();
   await page.getByLabel('Name').fill('Guidée');

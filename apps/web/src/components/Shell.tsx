@@ -44,6 +44,8 @@ export function Shell({ user }: { user: User }) {
   const sequence = useRef(0);
   const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('sidebar')) || 280));
   const [collapsed, setCollapsed] = useStored('sidebar-collapsed', false);
+  // Une seule section ouverte à la fois : replier l'une déplie l'autre.
+  const [panel, setPanel] = useStored<'menu' | 'explorer'>('sidebar-panel', 'explorer');
   const connections = useQuery({ queryKey: ['connections'], queryFn: () => api<ConnectionSummary[]>('/connections') });
 
   const logout = useMutation({
@@ -138,33 +140,51 @@ export function Shell({ user }: { user: User }) {
   return (
     <div className="shell" style={{ gridTemplateColumns: collapsed ? '48px 0 minmax(0, 1fr)' : `${width}px 5px minmax(0, 1fr)` }}>
       <aside className={collapsed ? 'collapsed' : undefined}>
-        <button
-          className="icon-button collapse"
-          aria-expanded={!collapsed}
-          title={t(collapsed ? 'nav.showPanel' : 'nav.hidePanel')}
-          aria-label={t(collapsed ? 'nav.showPanel' : 'nav.hidePanel')}
-          onClick={() => setCollapsed(!collapsed)}
-        >
-          <Icon name="panel" />
-        </button>
-        <Brand />
-        <nav>
-          {pages.map((p) => (
-            <button key={p} aria-current={active === p ? 'page' : undefined} onClick={() => setActive(p)}>
-              <Icon name={p} />
-              {t(`nav.${p}`)}
-            </button>
-          ))}
-        </nav>
-        <section className="explorer">
+        <div className="aside-header">
+          <Brand />
+          <button
+            className="icon-button collapse"
+            aria-expanded={!collapsed}
+            title={t(collapsed ? 'nav.showPanel' : 'nav.hidePanel')}
+            aria-label={t(collapsed ? 'nav.showPanel' : 'nav.hidePanel')}
+            onClick={() => setCollapsed(!collapsed)}
+          >
+            <Icon name="panel" />
+          </button>
+        </div>
+        <section className="menu">
           <div className="aside-title">
-            <strong>{t('nav.explorer')}</strong>
-            <button className="icon-button" title={t('common.refresh')} aria-label={t('common.refresh')} onClick={() => void client.resetQueries({ queryKey: ['tree'] })}>
-              <Icon name="refresh" />
+            <button aria-expanded={panel === 'menu'} onClick={() => setPanel(panel === 'menu' ? 'explorer' : 'menu')}>
+              <Icon name={panel === 'menu' ? 'chevronDown' : 'chevronRight'} />
+              {t('nav.menu')}
             </button>
           </div>
-          <ErrorMessage error={connections.error} />
-          <Tree connections={connections.data ?? []} userId={user.id} active={activeObject} onOpen={openObject} onTool={openTool} onPage={openPage} canWrite={user.role !== 'reader'} />
+          <nav hidden={panel !== 'menu'}>
+            {pages.map((p) => (
+              <button key={p} aria-current={active === p ? 'page' : undefined} onClick={() => setActive(p)}>
+                <Icon name={p} />
+                {t(`nav.${p}`)}
+              </button>
+            ))}
+          </nav>
+        </section>
+        <section className={panel === 'explorer' ? 'explorer open' : 'explorer'}>
+          <div className="aside-title">
+            <button aria-expanded={panel === 'explorer'} onClick={() => setPanel(panel === 'explorer' ? 'menu' : 'explorer')}>
+              <Icon name={panel === 'explorer' ? 'chevronDown' : 'chevronRight'} />
+              {t('nav.explorer')}
+            </button>
+            {panel === 'explorer' && (
+              <button className="icon-button" title={t('common.refresh')} aria-label={t('common.refresh')} onClick={() => void client.resetQueries({ queryKey: ['tree'] })}>
+                <Icon name="refresh" />
+              </button>
+            )}
+          </div>
+          {/* L'arbre reste monté pour garder son dépliage et son filtre. */}
+          <div hidden={panel !== 'explorer'}>
+            <ErrorMessage error={connections.error} />
+            <Tree connections={connections.data ?? []} userId={user.id} active={activeObject} onOpen={openObject} onTool={openTool} onPage={openPage} canWrite={user.role !== 'reader'} />
+          </div>
         </section>
         <footer>
           <Preferences onChange={(p) => void api('/me/preferences', 'PATCH', p).catch(() => {})} />
