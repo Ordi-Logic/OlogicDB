@@ -56,7 +56,8 @@ export function queryRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     const started = Date.now();
     let ok = false;
     try {
-      const sets = await remote(() => adapter.runQuery(db, text, { maxRows: limit, signal }));
+      const rights = { admin: user.role === 'admin', write: user.role !== 'reader' };
+      const sets = await remote(() => adapter.runQuery(db, text, { maxRows: limit, signal, rights }));
       ok = true;
       return { sets: sets.map(toResultSet), durationMs: Date.now() - started };
     } finally {

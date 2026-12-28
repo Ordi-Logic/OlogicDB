@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { Cell, DataPage, Scalar, Values } from '@ologicdb/shared/model';
 import { cellText } from './CellValue';
@@ -93,12 +93,30 @@ export function RowEditor({ columns, row, onSave, ...modal }: Common & { columns
   );
 }
 
+/** Comme le pilote : la date en secondes, puis du hasard. */
+function newObjectId(): string {
+  const random = crypto.getRandomValues(new Uint8Array(8));
+  return Math.floor(Date.now() / 1000).toString(16).padStart(8, '0') + [...random].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 export function DocumentEditor({ initial, onSave, ...modal }: Common & { initial: string; onSave: (document: string) => void }) {
   const { t } = useTranslation();
   const [text, setText] = useState(initial);
+  const area = useRef<HTMLTextAreaElement>(null);
+  // Remplace la sélection ; Ctrl+Z l'annule comme une saisie.
+  const insert = (value: string) => {
+    const field = area.current!;
+    field.focus();
+    field.setRangeText(value, field.selectionStart, field.selectionEnd, 'end');
+    setText(field.value);
+  };
   return (
     <Editor {...modal} onSubmit={() => onSave(text)}>
-      <textarea className="document" aria-label={t('data.document')} spellCheck={false} rows={20} value={text} onChange={(e) => setText(e.target.value)} />
+      <div className="actions">
+        <button type="button" onClick={() => insert(`{"$oid": "${newObjectId()}"}`)}>{t('mongo.insertObjectId')}</button>
+        <button type="button" onClick={() => insert(`{"$date": "${new Date().toISOString()}"}`)}>{t('mongo.insertDate')}</button>
+      </div>
+      <textarea ref={area} className="document" aria-label={t('data.document')} spellCheck={false} rows={20} value={text} onChange={(e) => setText(e.target.value)} />
       <small>{t('data.documentHelp')}</small>
     </Editor>
   );

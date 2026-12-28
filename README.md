@@ -25,7 +25,7 @@ Disponible :
 
 | Rôle | Droits sur les connexions attribuées |
 |---|---|
-| Lecteur | consulter, exporter, utiliser le constructeur ; saisir des requêtes seulement avec un compte en lecture seule |
+| Lecteur | consulter, exporter, utiliser le constructeur, agréger sans écrire (MongoDB) ; saisir des requêtes seulement avec un compte en lecture seule |
 | Éditeur | en plus, ajouter, modifier, supprimer et importer des données, modifier la structure (tables, colonnes, index, vues), saisir des requêtes |
 | Administrateur | tout, sur toutes les connexions, plus la création et la suppression de bases, les comptes des bases, les utilisateurs d'OlogicDB et le journal |
 
@@ -44,7 +44,7 @@ Une requête s'exécute avec **tous les droits du compte de base** de la connexi
 
 ## Administration
 
-L'onglet **Structure** d'une table porte les actions sur ses colonnes et ses index. Le bouton 🛠 d'une base dans l'explorateur ouvre la création de tables et de vues, et, pour les administrateurs, la gestion des bases et des comptes. L'import se fait depuis la grille de données.
+L'onglet **Structure** d'une table porte les actions sur ses colonnes et ses index (MongoDB : onglet **Index** des collections). Le bouton 🛠 d'une base dans l'explorateur ouvre la création de tables et de vues, et, pour les administrateurs, la gestion des bases et des comptes. L'import se fait depuis la grille de données.
 
 Chaque opération affiche les instructions exactes avant de les exécuter (mots de passe masqués). Supprimer ou vider demande de retaper le nom, et le journal garde les instructions. Une base supprimée ne se récupère que par une sauvegarde.
 
@@ -68,8 +68,13 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **Arbre** : les vues sont rangées sous leur source ; `X.files` et `X.chunks` forment un bucket ; les collections `system.*` et `_trash_*` sont masquées par défaut. Le filtre porte sur les noms des bases, collections et vues. Le dépliage est mémorisé par connexion, dans le navigateur.
 - **Bases et collections** : cliquer une connexion liste les bases ; cliquer une base liste ses collections avec leurs tailles (300 au plus pour les statistiques).
 - **Documents** : affichage en tableau, arbre ou JSON ; colonnes masquables, déplaçables, redimensionnables et « à plat » ; tri sur plusieurs colonnes (Maj+clic). Le filtre se saisit en lignes ou en JSON. Sans filtre et trié par `_id`, les pages suivantes sont lues à partir du dernier document, sans recompter depuis le début.
-- **Filtres** : `$where`, `$function` et `$accumulator` sont réservés aux administrateurs. L'éditeur de requêtes n'est pas soumis à cette règle.
-- Un document de plus d'un million de caractères est abrégé et ne peut pas être modifié. Les bases `admin`, `local` et `config` ne peuvent pas être supprimées depuis l'administration.
+- **Modifier les documents** (éditeurs) : saisie en JSON avec insertion d'un ObjectId ou d'une date, duplication, et clic droit sur un champ pour le copier, le modifier (`$set`) ou le retirer (`$unset`). La sélection de plusieurs documents (500 au plus) permet de les supprimer ou d'y changer un champ.
+- **Changer un `_id`** recrée le document, après confirmation : en transaction sur un jeu de répliques ou un cluster ; sur un serveur seul, par suppression puis insertion, l'ancien document étant remis en place si l'insertion échoue.
+- **Collections et vues** : création depuis la page d'une base ; le pipeline et la source d'une vue se modifient dans son onglet **Infos**.
+- **Index** : liste, création (un ou plusieurs champs, unique, sparse, expiration TTL, options en JSON) et suppression, sauf `_id_`.
+- **Agrégation** : pipeline en JSON, résultats en tableau, arbre ou JSON (100, 1 000 ou 10 000 au plus), historique et favoris. Une étape `$out` ou `$merge` écrit dans la base : elle demande confirmation. Les exécutions sont inscrites au journal.
+- **Garde-fous**, vérifiés par le serveur à toute profondeur, dans les filtres, les agrégations, les vues et l'éditeur de requêtes : `$where`, `$function`, `$accumulator` (et `mapReduce`) sont réservés aux administrateurs ; `$out` et `$merge` sont refusés aux lecteurs, et dans le pipeline d'une vue à tous. Les bases `admin`, `local` et `config` ne peuvent pas être supprimées. Un éditeur garde les commandes brutes : la protection stricte reste celle du compte MongoDB de la connexion.
+- Un document de plus d'un million de caractères est abrégé et ne peut pas être modifié.
 - **Compte aux droits limités** à certaines collections : MongoDB ne donne que leurs noms, les vues restent alors à la racine.
 
 ## Assistant IA
@@ -86,7 +91,7 @@ Les questions posées sont inscrites au journal. La clé d'API est chiffrée com
 ## Limites de l'édition
 
 - Une ligne n'est modifiable que si la table a une clé primaire ou une contrainte d'unicité sur des colonnes non nulles.
-- Les vues sont en lecture seule.
+- Les documents et lignes d'une vue sont en lecture seule.
 - Les colonnes binaires et géométriques, ainsi que les textes de plus de 20 000 caractères, ne sont pas modifiables.
 - MongoDB : les documents sont en Extended JSON. Un nombre ordinaire est un entier 32 bits ou un réel ; les autres types gardent leur enveloppe (`{"$numberLong": "…"}`, `{"$numberDecimal": "…"}`, `{"$numberDouble": "2.0"}`…). Un entier au-delà de 2^53 écrit sans enveloppe est refusé.
 - En SQL, une modification remplace les colonnes saisies même si quelqu'un d'autre les a changées entre-temps ; MongoDB signale le conflit.

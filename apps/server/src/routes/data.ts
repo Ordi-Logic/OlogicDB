@@ -80,7 +80,7 @@ export function dataRoutes(app: FastifyInstance, ctx: AppContext, { authorized, 
     const input = updateSchema.parse(req.body);
     await remote(() => adapter.update(ref(input), input));
     const changed = Object.keys(input.values ?? {}).join(', ');
-    await audit(user, connection, 'update', path(input), `${JSON.stringify(input.key)}${changed && ` : ${changed}`}`);
+    await audit(user, connection, 'update', path(input), `${JSON.stringify(input.key)}${changed && ` : ${changed}`}${input.changeId ? ' (_id)' : ''}`);
     return { ok: true };
   });
 

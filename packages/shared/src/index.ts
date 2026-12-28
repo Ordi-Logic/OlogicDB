@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, DEFAULT_ROLES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, ROLES, THEMES } from './model';
+import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, DEFAULT_ROLES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, MAX_SELECTION, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -85,7 +85,7 @@ export const browseSchema = target.extend({
 export const countSchema = target.extend({ filters });
 export const exportSchema = target.extend({ filters, sort, format: z.enum(['csv', 'json']) });
 export const insertSchema = target.extend({ values: values.optional(), document: z.string().optional() });
-export const updateSchema = insertSchema.extend({ key: values, original: z.string().optional() });
+export const updateSchema = insertSchema.extend({ key: values, original: z.string().optional(), changeId: z.boolean().optional() });
 export const deleteSchema = target.extend({ key: values });
 
 const database = z.string().min(1);
@@ -153,7 +153,9 @@ export const adminOpSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('createIndex'), ...object, index: newName, unique: z.boolean(),
     columns: z.array(z.object({ name: existing, dir: z.enum(['asc', 'desc']) })).min(1).max(16),
+    sparse: z.boolean().optional(), ttl: z.number().int().min(0).max(2_147_483_647).optional(), options: z.string().max(100_000).optional(),
   }),
+  z.object({ kind: z.literal('updateView'), ...object, definition: z.string().trim().min(1).max(100_000), source: existing }),
   z.object({ kind: z.literal('dropIndex'), ...object, index: existing }),
   z.object({ kind: z.literal('createView'), ...object, name: newName, definition: z.string().trim().min(1).max(100_000), source: existing.optional() }),
   z.object({ kind: z.literal('createUser'), ...account, password }),
@@ -251,3 +253,13 @@ export const mongoFindSchema = z.object({
 });
 export const mongoCountSchema = z.object({ ...mongoTarget, filter: mongoFilter });
 export const mongoExportSchema = z.object({ ...mongoTarget, filter: mongoFilter, sort: mongoSort, format: z.enum(['csv', 'json']) });
+
+const mongoKeys = z.array(z.object({ _id: z.string().max(10_000) })).min(1).max(MAX_SELECTION);
+const fieldPath = z.string().min(1).max(1024);
+export const mongoModifySchema = z
+  .object({ ...mongoTarget, keys: mongoKeys, set: z.object({ path: fieldPath, value: z.string().max(1_000_000) }).optional(), unset: fieldPath.optional() })
+  .refine((m) => !!m.set !== (m.unset !== undefined), 'set');
+export const mongoDeleteSchema = z.object({ ...mongoTarget, keys: mongoKeys });
+const pipelineText = z.string().trim().min(1).max(100_000);
+export const mongoAggregateSchema = z.object({ ...mongoTarget, pipeline: pipelineText, limit: z.number().int().min(1).max(10_000).default(1000) });
+export const mongoFavoriteSchema = z.object({ ...mongoTarget, pipeline: pipelineText, label: z.string().trim().min(1).max(80) });

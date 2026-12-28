@@ -236,7 +236,15 @@ export function Shell({ user }: { user: User }) {
                 onChanged={(database, op) => changed(tab.connectionId, database, op)}
               />
             )}
-            {tab.kind === 'database' && <DatabasePage target={tab.target} userId={user.id} onOpen={openObject} />}
+            {tab.kind === 'database' && (
+              <DatabasePage
+                target={tab.target}
+                userId={user.id}
+                canWrite={user.role !== 'reader'}
+                onOpen={openObject}
+                onChanged={(op) => changed(tab.connectionId, tab.target.database, op)}
+              />
+            )}
             {tab.kind === 'admin' && (
               <AdminTab target={tab.target} isAdmin={user.role === 'admin'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
             )}

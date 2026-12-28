@@ -1,7 +1,7 @@
 import { Binary, Decimal128, Double, Int32, Long, MongoClient, ObjectId } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { groupCollections, sortCollections } from '@ologicdb/shared/model';
-import { closeMongoClients, createAdapter, type ConnectionConfig } from '../src';
+import { closeMongoClients, createAdapter, type Adapter, type ConnectionConfig } from '../src';
 import { parse, stringify } from '../src/mongodb/ejson';
 
 const IT = !!process.env.OLOGICDB_IT;
@@ -104,7 +104,7 @@ describe.runIf(IT).each(targets)('mongodb, $name', ({ config, url }) => {
   });
 
   const items = { database: DB, name: 'items' };
-  const user = { admin: false };
+  const user = { admin: false, write: false };
   const read = (query: Partial<{ filter: string; sort: { field: string; dir: 'asc' | 'desc' }[]; limit: number; offset: number; after: string }>) =>
     adapter.documents!.find(items, { filter: '', sort: [], limit: 4, offset: 0, ...query }, user);
   const ids = (docs: string[]) => docs.map((d) => stringify((parse(d) as { _id: unknown })._id, undefined));
@@ -152,7 +152,7 @@ describe.runIf(IT).each(targets)('mongodb, $name', ({ config, url }) => {
       await expect(adapter.documents!.countMatching(items, filter, user)).rejects.toMatchObject({ code: 'forbidden_statement' });
       await expect(adapter.documents!.page(items, { filter, sort: [] }, 10, user)).rejects.toMatchObject({ code: 'forbidden_statement' });
     }
-    expect((await adapter.documents!.find(items, { filter: '{"$where": "true"}', sort: [], limit: 20, offset: 0 }, { admin: true })).documents).toHaveLength(10);
+    expect((await adapter.documents!.find(items, { filter: '{"$where": "true"}', sort: [], limit: 20, offset: 0 }, { admin: true, write: false })).documents).toHaveLength(10);
   });
 
   it('abrège un document trop gros et interdit de le modifier', async () => {
@@ -183,6 +183,109 @@ describe.runIf(IT).each(targets)('mongodb, $name', ({ config, url }) => {
     for (const name of ['admin', 'local', 'config']) {
       await expect(adapter.planAdmin(name, { kind: 'dropDatabase', name })).rejects.toMatchObject({ code: 'forbidden_statement' });
     }
+  });
+
+  const edit = { database: DB, name: 'edition' };
+  const editor = { admin: false, write: true };
+  const raw = () => client.db(DB).collection<{ _id: unknown; [k: string]: unknown }>('edition').find({}, { promoteValues: false }).sort({ n: 1 }).toArray();
+  const list = () => adapter.browse(edit, all);
+  const run = (op: Parameters<Adapter['planAdmin']>[1], rights = editor) => adapter.planAdmin(DB, op, rights).then((p) => p.execute());
+
+  it('recrée un document dont l’_id change, et le remet si l’insertion échoue', async () => {
+    const collection = client.db(DB).collection<{ _id: unknown; [k: string]: unknown }>('edition');
+    await collection.insertMany([{ _id: 'a' as never, n: 1, big: Long.fromString('9007199254740993') }, { _id: 'b' as never, n: 2, code: 'pris' }]);
+    await collection.createIndex({ code: 1 }, { unique: true, sparse: true });
+    const before = stringify(await raw());
+
+    let page = await list();
+    const original = page.documents![0]!;
+    const renamed = original.replace('"a"', '"z"');
+    await expect(adapter.update(edit, { key: page.rowKeys[0]!, original, document: renamed })).rejects.toMatchObject({ code: 'not_editable' });
+    // _id déjà pris, puis contrainte d'unicité : rien n'est perdu.
+    for (const document of [original.replace('"a"', '"b"'), renamed.replace('"n": 1', '"n": 1, "code": "pris"')]) {
+      await expect(adapter.update(edit, { key: page.rowKeys[0]!, original, document, changeId: true })).rejects.toThrow(/duplicate key/);
+      expect(stringify(await raw())).toBe(before);
+    }
+    await adapter.update(edit, { key: page.rowKeys[0]!, original, document: renamed, changeId: true });
+    expect(stringify(await raw())).toBe(before.replace('"a"', '"z"'));
+    page = await list();
+    expect(page.rows).toHaveLength(2);
+  });
+
+  it('modifie et supprime une sélection de documents', async () => {
+    const keys = (await list()).rowKeys.map((k) => k!);
+    expect(await adapter.documents!.modify(edit, keys, { set: { path: 'lieu.ville', value: '"Lyon"' } })).toBe(2);
+    expect(await adapter.documents!.modify(edit, keys.slice(0, 1), { set: { path: 'prix', value: '{"$numberDecimal": "1.50"}' } })).toBe(1);
+    expect(await adapter.documents!.modify(edit, keys, { unset: 'code' })).toBe(2);
+    const docs = await raw();
+    expect(docs.map((d) => d.lieu)).toEqual([{ ville: 'Lyon' }, { ville: 'Lyon' }]);
+    expect(stringify(docs.find((d) => d._id === 'b')!.prix)).toContain('$numberDecimal');
+    expect(docs[1]).not.toHaveProperty('code');
+    for (const path of ['_id', '_id.a', '$x', 'a..b']) {
+      expect(() => adapter.documents!.modify(edit, keys, { unset: path })).toThrow(expect.objectContaining({ code: 'invalid_column' }));
+    }
+    // Une expression régulière en guise d'_id désignerait toute la collection.
+    expect(() => adapter.documents!.removeMany(edit, [{ _id: '{"v": {"$regularExpression": {"pattern": ".", "options": ""}}}' }])).toThrow(
+      expect.objectContaining({ code: 'not_editable' }),
+    );
+    expect(await adapter.documents!.removeMany(edit, keys)).toBe(2);
+    expect(await raw()).toEqual([]);
+  });
+
+  it('agrège, en refusant d’écrire sans le droit même en profondeur', async () => {
+    const aggregate = (pipeline: string, user = { admin: false, write: false }, limit = 3) => adapter.documents!.aggregate(items, pipeline, { limit }, user);
+    const result = await aggregate('[{"$sort": {"_id": 1}}]');
+    expect(result.documents).toHaveLength(3);
+    expect(result.truncated).toBe(true);
+    for (const pipeline of [
+      '[{"$out": "copie"}]',
+      '[{"$facet": {"a": [{"$merge": {"into": "copie"}}]}}]',
+      '[{"$lookup": {"from": "items", "pipeline": [{"$merge": "copie"}], "as": "x"}}]',
+      '[{"$unionWith": {"coll": "items", "pipeline": [{"$match": {"$where": "true"}}]}}]',
+    ]) {
+      await expect(aggregate(pipeline)).rejects.toMatchObject({ code: 'forbidden_statement' });
+    }
+    await expect(aggregate('{"$match": {}}')).rejects.toMatchObject({ code: 'invalid_query' });
+    expect((await aggregate('[{"$out": "copie"}]', editor)).documents).toEqual([]);
+    expect(await client.db(DB).collection('copie').countDocuments()).toBe(10);
+  });
+
+  it('applique les mêmes règles aux requêtes saisies', async () => {
+    const query = (q: object, rights?: { admin: boolean; write: boolean }) => adapter.runQuery(DB, JSON.stringify(q), { maxRows: 5, rights });
+    const merge = { collection: 'items', aggregate: [{ $merge: { into: 'copie' } }] };
+    await expect(query(merge)).rejects.toMatchObject({ code: 'forbidden_statement' });
+    await expect(query({ command: { aggregate: 'items', pipeline: [{ $out: 'x' }], cursor: {} } })).rejects.toMatchObject({ code: 'forbidden_statement' });
+    await expect(query({ collection: 'items', find: { $where: 'true' } }, editor)).rejects.toMatchObject({ code: 'forbidden_statement' });
+    await expect(query({ command: { mapReduce: 'items' } }, editor)).rejects.toMatchObject({ code: 'forbidden_statement' });
+    await query(merge, editor);
+    for (const database of ['admin', 'local', 'config']) {
+      await expect(adapter.runQuery(database, '{"command": {"dropDatabase": 1}}', { maxRows: 1, rights: { admin: true, write: true } })).rejects.toMatchObject({ code: 'forbidden_statement' });
+    }
+  });
+
+  it('crée, décrit et supprime les index', async () => {
+    await run({ kind: 'createIndex', name: 'edition', index: 'quand_1', columns: [{ name: 'quand', dir: 'asc' }], unique: false, ttl: 3600 });
+    await run({
+      kind: 'createIndex', name: 'edition', index: 'actifs', columns: [{ name: 'a', dir: 'desc' }], unique: false, sparse: false,
+      options: '{"partialFilterExpression": {"actif": true}}',
+    });
+    const indexes = await adapter.documents!.indexes(edit);
+    expect(indexes.find((i) => i.name === 'quand_1')).toMatchObject({ keys: [['quand', 1]], ttl: 3600 });
+    expect(indexes.find((i) => i.name === 'actifs')!.options).toContain('partialFilterExpression');
+    for (const index of ['_id_', '*']) {
+      await expect(adapter.planAdmin(DB, { kind: 'dropIndex', name: 'edition', index })).rejects.toMatchObject({ code: 'forbidden_statement' });
+    }
+    await run({ kind: 'dropIndex', name: 'edition', index: 'actifs' });
+    expect((await adapter.documents!.indexes(edit)).map((i) => i.name)).not.toContain('actifs');
+  });
+
+  it('modifie le pipeline et la source d’une vue', async () => {
+    await run({ kind: 'createView', name: 'vue_modif', source: 'items', definition: '[]' });
+    await run({ kind: 'updateView', name: 'vue_modif', source: 'types', definition: '[{"$limit": 1}]' });
+    expect(await adapter.documents!.info({ database: DB, name: 'vue_modif' })).toMatchObject({ viewOn: 'types' });
+    const where = '[{"$match": {"$where": "true"}}]';
+    await expect(run({ kind: 'updateView', name: 'vue_modif', source: 'types', definition: where })).rejects.toMatchObject({ code: 'forbidden_statement' });
+    await expect(run({ kind: 'createView', name: 'autre', source: 'types', definition: where })).rejects.toMatchObject({ code: 'forbidden_statement' });
   });
 
   it('importe un grand entier de CSV en Long', async () => {

@@ -5,6 +5,7 @@ import { DataError, type QueryAccess, type RawSet, type RunOptions } from '../ty
 import type { Run } from './client';
 import { toMongoFilter } from './data';
 import { cellValue, parse as parseJson, stringify } from './ejson';
+import { assertSafe, assertSafeCommand, NO_RIGHTS } from './guard';
 import { inferColumns } from './index';
 
 const SAMPLED_COLLECTIONS = 50;
@@ -139,6 +140,9 @@ export function mongoQuery(run: Run, interruptible: Run, timeoutMs: number): Que
   return {
     runQuery: async (database, text, opts) => {
       const query = parse(text);
+      const rights = opts.rights ?? NO_RIGHTS;
+      if (query.command) assertSafeCommand(database, query.command as Record<string, unknown>, rights);
+      else assertSafe(query, rights);
       return interruptible((c) => cancelled(c, opts, async () => [await execute(c, database, query, opts.maxRows)]));
     },
 

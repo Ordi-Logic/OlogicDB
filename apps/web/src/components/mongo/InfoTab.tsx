@@ -1,7 +1,7 @@
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { AdminKind, AdminOp, MongoInfo, MongoStats } from '@ologicdb/shared/model';
+import type { AdminKind, AdminOp, MongoCollectionList, MongoField, MongoInfo, MongoStats } from '@ologicdb/shared/model';
 import { api } from '../../api';
 import { AdminDialog } from '../AdminDialog';
 import { params, type ObjectTarget } from '../Tree';
@@ -24,6 +24,81 @@ function Stats({ stats }: { stats: MongoStats }) {
         <div key={key}><dt>{t(`mongo.stats.${key}`)}</dt><dd>{value}</dd></div>
       ))}
     </dl>
+  );
+}
+
+const CodeEditor = lazy(() => import('../CodeEditor'));
+
+/** Source et pipeline d'une vue, modifiables avec le même éditeur que l'agrégation. */
+function ViewEditor({ target, info, canWrite, onOpenSource }: { target: ObjectTarget; info: MongoInfo; canWrite: boolean; onOpenSource: (name: string) => void }) {
+  const { t } = useTranslation();
+  const client = useQueryClient();
+  const [source, setSource] = useState(info.viewOn!);
+  const [pipeline, setPipeline] = useState(info.pipeline ?? '[]');
+  const editor = useRef<{ text: () => string; setValue: (v: string) => void } | null>(null);
+  const collections = useQuery({
+    queryKey: ['tree', target.connectionId, 'mongo', target.database],
+    queryFn: () => api<MongoCollectionList>(`/connections/${target.connectionId}/mongo/collections?${params({ db: target.database })}`),
+  });
+  const save = useMutation({
+    mutationFn: () => {
+      const op: AdminOp = { kind: 'updateView', name: target.name, source, definition: pipeline };
+      return api(`/connections/${target.connectionId}/admin`, 'POST', { db: target.database, op });
+    },
+    onSuccess: async () => {
+      for (const scope of ['tree', 'data']) await client.invalidateQueries({ queryKey: [scope, target.connectionId] });
+    },
+  });
+  return (
+    <>
+      <h3>{t('mongo.source')}</h3>
+      <div className="actions">
+        {canWrite && (
+          <select aria-label={t('mongo.source')} value={source} onChange={(e) => setSource(e.target.value)}>
+            {[...new Set([source, ...(collections.data?.collections ?? []).map((c) => c.name)])]
+              .filter((n) => n !== target.name && !n.startsWith('system.'))
+              .map((n) => <option key={n}>{n}</option>)}
+          </select>
+        )}
+        <button onClick={() => onOpenSource(source)}>{t('tree.open', { name: source })}</button>
+      </div>
+      <h3>{t('mongo.pipeline')}</h3>
+      {canWrite ? (
+        <>
+          <Suspense fallback={<p>{t('common.loading')}</p>}>
+            <CodeEditor initial={pipeline} language="json" tables={[]} label={t('mongo.pipeline')} onChange={setPipeline} onRun={() => save.mutate()} handle={editor} />
+          </Suspense>
+          <div className="actions">
+            <button className="primary" disabled={save.isPending} onClick={() => save.mutate()}>{t('common.save')}</button>
+            {save.isSuccess && <span className="success" role="status">{t('common.saved')}</span>}
+          </div>
+          <ErrorMessage error={save.error} />
+        </>
+      ) : (
+        <pre>{info.pipeline}</pre>
+      )}
+    </>
+  );
+}
+
+/** Champs d'un échantillon de documents, avec les types rencontrés. */
+function Fields({ target }: { target: ObjectTarget }) {
+  const { t } = useTranslation();
+  const query = useQuery({
+    queryKey: ['tree', target.connectionId, 'describe', target.database, undefined, target.name, 'fields'],
+    queryFn: () => api<MongoField[]>(`/connections/${target.connectionId}/mongo/fields?${params({ db: target.database, name: target.name })}`),
+  });
+  if (!query.data?.length) return <ErrorMessage error={query.error} />;
+  return (
+    <>
+      <h3>{t('mongo.sampledFields')}</h3>
+      <div className="scroll">
+        <table>
+          <thead><tr><th>{t('mongo.field')}</th><th>{t('structure.type')}</th></tr></thead>
+          <tbody>{query.data.map((f) => <tr key={f.path}><td>{f.path}</td><td><code>{f.types.join(' | ')}</code></td></tr>)}</tbody>
+        </table>
+      </div>
+    </>
   );
 }
 
@@ -56,20 +131,14 @@ export function InfoTab({ target, canWrite, onChanged, onOpenSource }: Props) {
             {info.capped && <small className="badge">{t('mongo.capped')}</small>}
           </p>
           {info.stats && <Stats stats={info.stats} />}
-          {info.viewOn !== undefined && (
-            <>
-              <h3>{t('mongo.source')}</h3>
-              <p><button onClick={() => onOpenSource(info.viewOn!)}>{info.viewOn}</button></p>
-              <h3>{t('mongo.pipeline')}</h3>
-              <pre>{info.pipeline}</pre>
-            </>
-          )}
+          {info.viewOn !== undefined && <ViewEditor target={target} info={info} canWrite={canWrite} onOpenSource={onOpenSource} />}
           {info.options !== '{}' && (
             <>
               <h3>{t('mongo.options')}</h3>
               <pre>{info.options}</pre>
             </>
           )}
+          <Fields target={target} />
           {canWrite && (
             <section className="danger-zone">
               <h3>{t('mongo.dangerZone')}</h3>

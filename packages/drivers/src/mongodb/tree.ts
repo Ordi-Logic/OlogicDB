@@ -1,12 +1,14 @@
 import { EJSON } from 'bson';
 import type { Document, MongoClient } from 'mongodb';
 import {
-  MONGO_STATS_MAX, SYSTEM_DATABASES, type MongoCollection, type MongoCollectionList, type MongoCollectionStats,
+  MONGO_STATS_MAX, SYSTEM_DATABASES, type MongoCollection, type MongoIndex, type MongoCollectionList, type MongoCollectionStats,
   type MongoField, type MongoFindResult, type MongoSort, type MongoStats,
 } from '@ologicdb/shared/model';
+import type { Values } from '@ologicdb/shared';
+import { cancellable } from '../run';
 import { DataError, NotFoundError, type DocumentAccess, type DocumentQuery, type DocumentUser, type ObjectRef } from '../types';
 import type { Run } from './client';
-import { idKey, toPage } from './data';
+import { idKey, parseKey, toPage } from './data';
 import { parse, stringify } from './ejson';
 import { assertSafe } from './guard';
 import { bsonType } from './index';
@@ -96,6 +98,21 @@ function order(sort: MongoSort[]): Record<string, 1 | -1> {
   return result;
 }
 
+/** Chemin d'un champ à modifier : jamais un opérateur, ni l'identifiant. */
+function fieldPath(path: string): string {
+  if (path.split('.').some((part) => !part || part.startsWith('$')) || path === '_id' || path.startsWith('_id.')) {
+    throw new DataError('invalid_column', path);
+  }
+  return path;
+}
+
+function identifiers(keys: Values[]): Document {
+  const ids = keys.map((k) => (parseKey(k)._id as { $eq: unknown }).$eq);
+  // Dans `$in`, une expression régulière désignerait tout ce qui lui correspond.
+  if (ids.some((id) => id instanceof RegExp || (id as { _bsontype?: string } | null)?._bsontype === 'BSONRegExp')) throw new DataError('not_editable');
+  return { _id: { $in: ids } };
+}
+
 /** Abrège les champs volumineux d'un document trop gros pour être affiché. */
 function shorten(doc: Document): string {
   const text = stringify(doc);
@@ -107,7 +124,7 @@ function shorten(doc: Document): string {
   return stringify(Object.fromEntries(entries));
 }
 
-export function mongoTree(run: Run, timeoutMs: number): DocumentAccess {
+export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): DocumentAccess {
   const options = { maxTimeMS: timeoutMs, promoteValues: false };
 
   async function find(client: MongoClient, ref: ObjectRef, query: DocumentQuery, user: DocumentUser): Promise<MongoFindResult> {
@@ -208,6 +225,69 @@ export function mongoTree(run: Run, timeoutMs: number): DocumentAccess {
       }),
 
     find: (ref, query, user) => run((c) => find(c, ref, query, user)),
+
+    indexes: ({ database, name }) =>
+      run(async (c) => {
+        const list = await c.db(database).collection(name).indexes({ promoteValues: true });
+        return list.map(({ name: index, key, unique, sparse, expireAfterSeconds, v, ns, ...rest }): MongoIndex => ({
+          name: index ?? '',
+          keys: Object.entries(key as Record<string, number | string>),
+          unique: !!unique || index === '_id_',
+          sparse: !!sparse,
+          ...(expireAfterSeconds === undefined ? {} : { ttl: Number(expireAfterSeconds) }),
+          options: Object.keys(rest).length ? stringify(rest) : '',
+        }));
+      }),
+
+    modify: ({ database, name }, keys, { set, unset }) => {
+      const filter = identifiers(keys);
+      let update: Document;
+      if (set) {
+        let value: unknown;
+        try {
+          value = parse(set.value);
+        } catch (err) {
+          throw new DataError('invalid_document', (err as Error).message);
+        }
+        update = { $set: { [fieldPath(set.path)]: value } };
+      } else {
+        update = { $unset: { [fieldPath(unset ?? '')]: '' } };
+      }
+      return run(async (c) => (await c.db(database).collection(name).updateMany(filter, update, { maxTimeMS: timeoutMs })).matchedCount);
+    },
+
+    removeMany: ({ database, name }, keys) => {
+      const filter = identifiers(keys);
+      return run(async (c) => (await c.db(database).collection(name).deleteMany(filter, { maxTimeMS: timeoutMs })).deletedCount);
+    },
+
+    aggregate: async ({ database, name }, text, { limit, signal }, user) => {
+      let stages: unknown;
+      try {
+        stages = parse(text);
+      } catch (err) {
+        throw new DataError('invalid_query', (err as Error).message);
+      }
+      if (!Array.isArray(stages) || stages.some((s) => !s || typeof s !== 'object' || Object.keys(s as object).length !== 1)) {
+        throw new DataError('invalid_query', 'pipeline');
+      }
+      assertSafe(stages, user);
+      // Client à part : l'annulation le ferme.
+      return interruptible((c) =>
+        cancellable(signal, () => c.close(true), async () => {
+          const documents: string[] = [];
+          let truncated = false;
+          for await (const doc of c.db(database).collection(name).aggregate(stages as Document[], options)) {
+            if (documents.length === limit) {
+              truncated = true;
+              break;
+            }
+            documents.push(shorten(doc));
+          }
+          return { documents, truncated };
+        }),
+      );
+    },
 
     countMatching: ({ database, name }, text, user) =>
       run(async (c) => {

@@ -165,6 +165,8 @@ export function AdminDialog({ context, request, onClose, onDone }: {
         return { kind, ...object, index: text.index, unique, columns: indexColumns };
       case 'dropIndex':
         return { kind, ...object, index: request.index! };
+      case 'updateView':
+        return { kind, ...object, definition: text.definition, source: text.source };
       case 'createView':
         return { kind, ...object, definition: text.definition, source: documents ? text.source : undefined };
       case 'createUser':

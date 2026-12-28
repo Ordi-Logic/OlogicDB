@@ -221,8 +221,121 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   await expect(main.getByText('23 in total').filter({ visible: true })).toBeVisible();
   await expect(button('Add document')).toHaveCount(0);
   await button('Info').click();
-  await expect(main.locator('pre').filter({ visible: true })).toContainText('$mod');
+  await expect(main.locator('.info:visible .view-lines')).toContainText('$mod');
   await expect(button('Rename')).toHaveCount(0);
+
+  await db.dropDatabase();
+  await client.close();
+});
+
+test('écriture MongoDB : documents, sélection, index, agrégation et vues', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_ecriture');
+  await db.dropDatabase();
+  await db.collection<{ _id: string; [k: string]: unknown }>('taches').insertMany([
+    { _id: 't1', titre: 'un', etat: 'ouvert' },
+    { _id: 't2', titre: 'deux', etat: 'ouvert' },
+    { _id: 't3', titre: 'trois', etat: 'clos' },
+  ]);
+  page.on('dialog', (dialog) => void dialog.accept());
+
+  await page.goto('/');
+  await page.getByLabel(/^(Username|Identifiant)$/).fill('admin');
+  await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
+  await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
+
+  const aside = page.locator('aside');
+  const main = page.locator('main');
+  const dialog = page.getByRole('dialog');
+  const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  const cell = (name: string) => main.getByRole('cell', { name, exact: true }).filter({ visible: true });
+  const stored = (id: string) => db.collection<{ _id: string }>('taches').findOne({ _id: id });
+
+  await aside.getByRole('button', { name: 'Mongo', exact: true }).click();
+  await button('e2e_ecriture').click();
+  await button('taches').click();
+
+  // Dupliquer, puis changer d'_id.
+  await page.getByRole('button', { name: 'Duplicate 1' }).click();
+  await expect(dialog.getByLabel('Document')).toHaveValue(/"titre": "un"/);
+  await dialog.getByLabel('Document').fill('{"_id": "t4", "titre": "quatre", "etat": "ouvert"}');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(cell('quatre')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit 4' }).click();
+  await dialog.getByLabel('Document').fill('{"_id": "t9", "titre": "quatre", "etat": "ouvert"}');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(cell('t9')).toBeVisible();
+  expect(await stored('t4')).toBeNull();
+
+  // Clic droit sur un champ.
+  await cell('deux').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Edit field' }).click();
+  await dialog.getByLabel('New value').fill('"seconde"');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(cell('seconde')).toBeVisible();
+  await cell('seconde').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Remove field' }).click();
+  await expect(cell('seconde')).toHaveCount(0);
+
+  // Sélection multiple.
+  await page.getByLabel('Select 1', { exact: true }).check();
+  await page.getByLabel('Select 2', { exact: true }).check();
+  await button('Edit selection').click();
+  await dialog.getByLabel('Field', { exact: true }).fill('etat');
+  await dialog.getByLabel('New value').fill('"archive"');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(cell('archive')).toHaveCount(2);
+  await page.getByLabel('Select 1', { exact: true }).check();
+  await button('Delete selection').click();
+  await expect(cell('t1')).toHaveCount(0);
+  expect(await db.collection('taches').countDocuments()).toBe(3);
+
+  // Index.
+  await button('Indexes').click();
+  await button('Create an index').click();
+  await dialog.getByLabel('Field', { exact: true }).fill('titre');
+  await dialog.getByLabel('Unique').check();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(cell('titre_1')).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Delete _id_' })).toHaveCount(0);
+
+  // Agrégation et favori.
+  await button('Aggregation').click();
+  const editor = main.locator('.aggregate:visible .code-editor');
+  await editor.locator('.view-lines').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.insertText('[{"$group": {"_id": "$etat", "n": {"$sum": 1}}}]');
+  await page.keyboard.press('Control+Shift+End');
+  await page.keyboard.press('Delete');
+  await button('Run').click();
+  await expect(main.getByText(/^3 results/)).toBeVisible();
+  await page.getByLabel('Favorite name').fill('Par état');
+  await button('Add to favorites').click();
+  await expect(main.getByText('Favorites (1)')).toBeVisible();
+  await page.screenshot({ path: 'test-results/mongodb-agregation.png' });
+
+  // Nouvelle vue depuis la base, puis modification de son pipeline.
+  await button('e2e_ecriture').first().click();
+  await button('New view').click();
+  await dialog.getByLabel('View name').fill('ouvertes');
+  await dialog.getByLabel('Aggregation pipeline (JSON)').fill('[{"$match": {"etat": "clos"}}]');
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await dialog.getByRole('button', { name: 'Execute' }).click();
+  await button('ouvertes').click();
+  await expect(cell('t3')).toBeVisible();
+  await button('Info').click();
+  const pipeline = main.locator('.info:visible .code-editor');
+  await pipeline.locator('.view-lines').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.insertText('[{"$match": {"etat": "archive"}}]');
+  await page.keyboard.press('Control+Shift+End');
+  await page.keyboard.press('Delete');
+  await button('Save').click();
+  await expect(main.getByText('Saved', { exact: true })).toBeVisible();
+  await button('Documents').click();
+  await expect(main.getByText('1 in total').filter({ visible: true })).toBeVisible();
+  await expect(cell('t2')).toBeVisible();
 
   await db.dropDatabase();
   await client.close();

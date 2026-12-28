@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { EJSON } from 'bson';
-import type { Document } from 'mongodb';
+import type { Collection, Document, MongoClient } from 'mongodb';
 import type { Filter, Values } from '@ologicdb/shared';
 import { DataError, type DataAccess, type RawPage } from '../types';
 import type { Run } from './client';
@@ -42,7 +42,7 @@ export function preserveTypes(original: unknown, edited: unknown): unknown {
 
 export const idKey = (id: unknown): { _id: string } => ({ _id: EJSON.stringify({ v: id }, { relaxed: false }) });
 
-function parseKey(key: Values): Document {
+export function parseKey(key: Values): Document {
   if (typeof key._id !== 'string' || Object.keys(key).length !== 1) throw new DataError('not_editable');
   return { _id: { $eq: (EJSON.parse(key._id, { relaxed: false }) as Document).v } };
 }
@@ -59,6 +59,37 @@ export function toPage(docs: Document[], limit: number): RawPage {
     hasMore: docs.length > limit,
     documents: page.map((d) => stringify(d)),
   };
+}
+
+/**
+ * `_id` ne se modifie pas : l'ancien document est supprimé puis le nouveau inséré, dans une
+ * transaction quand le serveur en propose, sinon avec remise en place en cas d'échec.
+ */
+async function recreate(client: MongoClient, collection: Collection, filter: Document, current: Document, next: Document): Promise<void> {
+  const hello = await client.db('admin').command({ hello: 1 });
+  if (hello.setName || hello.msg === 'isdbgrid') {
+    await client.withSession((session) =>
+      session.withTransaction(async () => {
+        const removed = await collection.deleteOne(filter, { session });
+        if (removed.deletedCount !== 1) throw new DataError('row_not_found');
+        await collection.insertOne({ ...next }, { session });
+      }),
+    );
+    return;
+  }
+  const removed = await collection.deleteOne(filter);
+  if (removed.deletedCount !== 1) throw new DataError('row_not_found');
+  try {
+    await collection.insertOne({ ...next });
+  } catch (err) {
+    try {
+      await collection.insertOne({ ...current });
+    } catch {
+      // Le document ne doit pas se perdre : il est rendu à l'utilisateur.
+      throw new Error(`${(err as Error).message} — ${stringify(current, undefined)}`);
+    }
+    throw err;
+  }
 }
 
 export function mongoData(run: Run, timeoutMs: number): DataAccess {
@@ -87,7 +118,7 @@ export function mongoData(run: Run, timeoutMs: number): DataAccess {
         await c.db(database).collection(name).insertOne(parseDocument(document), options);
       }),
 
-    update: ({ database, name }, { key, original, document }) =>
+    update: ({ database, name }, { key, original, document, changeId }) =>
       run(async (c) => {
         const collection = c.db(database).collection(name);
         const filter = parseKey(key);
@@ -96,7 +127,11 @@ export function mongoData(run: Run, timeoutMs: number): DataAccess {
         // Quelqu'un d'autre a modifié le document depuis sa lecture.
         if (original !== undefined && stringify(current) !== original) throw new DataError('conflict');
         const next = parseDocument(document);
-        if (next._id !== undefined && stringify({ v: next._id }) !== stringify({ v: current._id })) throw new DataError('not_editable', '_id');
+        if (next._id !== undefined && stringify({ v: next._id }) !== stringify({ v: current._id })) {
+          if (!changeId) throw new DataError('not_editable', '_id');
+          await recreate(c, collection, filter, current, preserveTypes(current, next) as Document);
+          return;
+        }
         const { _id, ...replacement } = preserveTypes(current, { _id: current._id, ...next }) as Document;
         const result = await collection.replaceOne(filter, replacement, options);
         if (result.matchedCount !== 1) throw new DataError('row_not_found');

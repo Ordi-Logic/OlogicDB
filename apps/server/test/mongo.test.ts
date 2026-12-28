@@ -92,6 +92,37 @@ describe.runIf(IT)('API MongoDB', () => {
     expect((await call('GET', `/api/connections/${id}/mongo/databases`, undefined, reader)).status).toBe(200);
   });
 
+  it('laisse un lecteur agréger sans jamais écrire', async () => {
+    const { id } = (await call('GET', '/api/connections')).body.find((c: { name: string }) => c.name === 'Renommée');
+    const reader = (await call('POST', '/api/auth/login', { username: 'lea', password: PASSWORD }, '')).cookie;
+    const base = `/api/connections/${id}`;
+    const object = { db: 'ologic_api', name: 'clients' };
+    const read = '[{"$match": {"n": 1}}]';
+    const ok = await call('POST', `${base}/mongo/aggregate`, { ...object, pipeline: read }, reader);
+    expect(ok.body.documents).toHaveLength(1);
+    const nested = '[{"$lookup": {"from": "clients", "pipeline": [{"$facet": {"x": [{"$merge": {"into": "vol"}}]}}], "as": "y"}}]';
+    for (const pipeline of [nested, '[{"$out": "vol"}]']) {
+      expect((await call('POST', `${base}/mongo/aggregate`, { ...object, pipeline }, reader)).body.error).toBe('forbidden_statement');
+    }
+    expect((await client.db('ologic_api').listCollections().toArray()).map((c) => c.name)).toEqual(['clients']);
+
+    const key = (await call('POST', `${base}/mongo/find`, object, reader)).body.keys[0];
+    for (const [route, body] of [
+      ['mongo/modify', { ...object, keys: [key], unset: 'n' }],
+      ['mongo/delete', { ...object, keys: [key] }],
+      ['admin', { db: object.db, op: { kind: 'createTable', name: 'vol', columns: [] } }],
+    ] as const) {
+      expect((await call('POST', `${base}/${route}`, body, reader)).status).toBe(403);
+    }
+
+    await call('POST', `${base}/mongo/aggregations`, { ...object, pipeline: read, label: 'Actifs' }, reader);
+    const saved = (await call('GET', `${base}/mongo/aggregations?db=ologic_api&name=clients`, undefined, reader)).body;
+    expect(saved.find((e: { label?: string }) => e.label === 'Actifs')).toMatchObject({ pipeline: read });
+    // Exécutées : la réussie et les deux refusées, propres à l'utilisateur.
+    expect(saved.filter((e: { label?: string }) => !e.label)).toHaveLength(3);
+    expect((await call('GET', `${base}/mongo/aggregations?db=ologic_api&name=clients`)).body).toEqual([]);
+  });
+
   it('réserve l’arbre MongoDB à MongoDB', async () => {
     const created = await call('POST', '/api/connections', { name: 'PG', engine: 'postgres', host: '127.0.0.1' });
     expect((await call('GET', `/api/connections/${created.body.id}/mongo/collections?db=x`)).body.error).toBe('unsupported_operation');

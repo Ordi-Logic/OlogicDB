@@ -125,7 +125,8 @@ function Collection({ node, database, ctx }: { node: CollectionNode; database: s
       onSelect={() => onOpen(target)}
     >
       {part('data', 'braces', t('mongo.documents'))}
-      {!view && part('structure', 'index', t('views.structure'))}
+      {part('aggregate', 'pipeline', t('mongo.aggregation'))}
+      {!view && part('index', 'index', t('mongo.index'))}
       {part('info', 'info', t('mongo.info'))}
       {node.views.length > 0 && (
         <Item

@@ -212,7 +212,10 @@ export type AdminOp =
   | (Target & { kind: 'alterColumn'; column: string; type?: string; nullable?: boolean; default?: DefaultSpec | null })
   | (Target & { kind: 'renameColumn'; column: string; to: string })
   | (Target & { kind: 'dropColumn'; column: string })
-  | (Target & { kind: 'createIndex'; index: string; columns: { name: string; dir: 'asc' | 'desc' }[]; unique: boolean })
+  /** `sparse`, `ttl` (secondes) et `options` (JSON) : MongoDB seulement. */
+  | (Target & { kind: 'createIndex'; index: string; columns: { name: string; dir: 'asc' | 'desc' }[]; unique: boolean; sparse?: boolean; ttl?: number; options?: string })
+  /** MongoDB : remplace la source et le pipeline d'une vue. */
+  | (Target & { kind: 'updateView'; definition: string; source: string })
   | (Target & { kind: 'dropIndex'; index: string })
   /** SQL : `definition` est un SELECT. MongoDB : un pipeline JSON appliqué à `source`. */
   | (Target & { kind: 'createView'; definition: string; source?: string })
@@ -235,7 +238,7 @@ export const ADMIN_SUPPORT: Record<Engine, readonly AdminKind[]> = {
   mariadb: SERVER,
   mssql: SERVER,
   sqlite: [...TABLE_OPS, ...COLUMN_OPS],
-  mongodb: [...TABLE_OPS, ...DATABASE_OPS, ...USER_OPS],
+  mongodb: [...TABLE_OPS, 'updateView', ...DATABASE_OPS, ...USER_OPS],
 };
 /** Réservées aux administrateurs : elles dépassent le contenu d'une base. */
 export const ADMIN_ONLY: readonly AdminKind[] = [...DATABASE_OPS, ...USER_OPS];

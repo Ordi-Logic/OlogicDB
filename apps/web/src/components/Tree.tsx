@@ -18,7 +18,8 @@ export interface ObjectTarget {
   kind: DbObject['kind'];
 }
 
-export type ObjectSection = 'data' | 'structure' | 'info';
+/** `structure` : moteurs SQL ; `aggregate`, `index` et `info` : MongoDB. */
+export type ObjectSection = 'data' | 'structure' | 'aggregate' | 'index' | 'info';
 
 export interface DatabaseTarget {
   connectionId: string;

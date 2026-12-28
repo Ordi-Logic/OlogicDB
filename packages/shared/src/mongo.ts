@@ -51,3 +51,24 @@ export interface MongoInfo {
 export const SYSTEM_DATABASES = ['admin', 'local', 'config'];
 /** Collections dont les statistiques sont lues, au plus. */
 export const MONGO_STATS_MAX = 300;
+
+export interface MongoIndex {
+  name: string;
+  /** Champ et sens : 1, -1, `text`, `2dsphere`, `hashed`… */
+  keys: [string, number | string][];
+  unique: boolean;
+  sparse: boolean;
+  /** Durée de vie des documents, en secondes. */
+  ttl?: number;
+  /** Autres options, en Extended JSON ; vide s'il n'y en a pas. */
+  options: string;
+}
+export interface MongoAggregateResult {
+  documents: string[];
+  truncated: boolean;
+  durationMs: number;
+}
+export const AGGREGATE_LIMITS = [100, 1000, 10_000] as const;
+/** Étapes qui écrivent : interdites en lecture seule, et signalées avant exécution. */
+export const WRITE_STAGES = ['$out', '$merge'];
+export const MAX_SELECTION = 500;

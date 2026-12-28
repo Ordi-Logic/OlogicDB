@@ -5,6 +5,8 @@ import { Icon } from './Icon';
 import { AdminDialog, type AdminRequest } from './AdminDialog';
 import { useTranslation } from 'react-i18next';
 import { DataTab } from './DataTab';
+import { AggregateTab } from './mongo/AggregateTab';
+import { IndexesTab } from './mongo/IndexesTab';
 import { DocumentsTab } from './mongo/DocumentsTab';
 import { InfoTab } from './mongo/InfoTab';
 import { describeQuery, type ObjectSection, type ObjectTarget } from './Tree';
@@ -39,7 +41,6 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
   const { t } = useTranslation();
   const query = useQuery(describeQuery(target));
   const [request, setRequest] = useState<AdminRequest | null>(null);
-  const { documents } = CAPABILITIES[target.engine];
   const view = target.kind === 'view';
   const supports = (kind: AdminKind) => canWrite && ADMIN_SUPPORT[target.engine].includes(kind) && (!view || kind === 'dropView');
   const object = { schema: target.schema, name: target.name };
@@ -66,12 +67,10 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
           <div className="actions">
             {action('addColumn')}
             {action('createIndex', { fields: data.columns.map((c) => c.name) })}
-            {/* MongoDB : renommer, vider et supprimer sont dans la zone sensible de l'onglet Infos. */}
-            {!documents && action('renameTable')}
-            {!documents && action('truncateTable', {}, true)}
-            {!documents && (view ? action('dropView', {}, true) : action('dropTable', {}, true))}
+            {action('renameTable')}
+            {action('truncateTable', {}, true)}
+            {view ? action('dropView', {}, true) : action('dropTable', {}, true)}
           </div>
-          {data.sampled !== undefined && <p className="muted">{t('structure.sampled', { count: data.sampled })}</p>}
           <Table
             title={t('structure.columns')}
             head={[...['name', 'type', 'nullable', 'default', 'primary'].map((k) => t(`structure.${k}`)), ...(columnActions ? [''] : [])]}
@@ -96,18 +95,16 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
               ...(supports('dropIndex') ? [!i.primary && action('dropIndex', { index: i.name }, true, i.name)] : []),
             ])}
           />
-          {!documents && (
-            <Table
-              title={t('structure.keys')}
-              head={[t('structure.name'), t('structure.type'), t('structure.columns'), t('structure.references')]}
-              rows={data.keys.map((k) => [
-                k.name,
-                t(`keyKinds.${k.kind}`),
-                k.columns.join(', '),
-                k.refTable ? `${k.refTable} (${k.refColumns?.join(', ')})` : '',
-              ])}
-            />
-          )}
+          <Table
+            title={t('structure.keys')}
+            head={[t('structure.name'), t('structure.type'), t('structure.columns'), t('structure.references')]}
+            rows={data.keys.map((k) => [
+              k.name,
+              t(`keyKinds.${k.kind}`),
+              k.columns.join(', '),
+              k.refTable ? `${k.refTable} (${k.refColumns?.join(', ')})` : '',
+            ])}
+          />
         </>
       )}
       {request && (
@@ -138,11 +135,14 @@ interface PageProps {
 export function ObjectPage({ target, userId, section, onSection, canWrite, onChanged, onOpen }: PageProps) {
   const { t } = useTranslation();
   const { documents } = CAPABILITIES[target.engine];
-  const sections: ObjectSection[] = !documents ? ['data', 'structure'] : target.kind === 'view' ? ['data', 'info'] : ['data', 'structure', 'info'];
-  // Une fois chargés, les documents restent montés : filtre, tri et page survivent aux autres sections.
-  const [visited, setVisited] = useState(section === 'data');
-  if (section === 'data' && !visited) setVisited(true);
-  const label = (s: ObjectSection) => (documents && s !== 'structure' ? t(s === 'data' ? 'mongo.documents' : 'mongo.info') : t(`views.${s}`));
+  const sections: ObjectSection[] = !documents
+    ? ['data', 'structure']
+    : target.kind === 'view' ? ['data', 'aggregate', 'info'] : ['data', 'aggregate', 'index', 'info'];
+  // Une fois chargés, documents et agrégation restent montés : filtre, page et pipeline survivent aux autres sections.
+  const [visited, setVisited] = useState<ReadonlySet<ObjectSection>>(() => new Set([section]));
+  if (!visited.has(section)) setVisited(new Set([...visited, section]));
+  const names = { data: 'mongo.documents', aggregate: 'mongo.aggregation', index: 'mongo.index', info: 'mongo.info', structure: 'views.structure' };
+  const label = (s: ObjectSection) => t(documents ? names[s] : `views.${s}`);
   return (
     <>
       <h2>{target.name}</h2>
@@ -153,15 +153,25 @@ export function ObjectPage({ target, userId, section, onSection, canWrite, onCha
         ))}
       </div>
       {documents ? (
-        visited && (
-          <div className="section" hidden={section !== 'data'}>
-            <DocumentsTab target={target} userId={userId} canWrite={canWrite} />
-          </div>
-        )
+        <>
+          {visited.has('data') && (
+            <div className="section" hidden={section !== 'data'}>
+              <DocumentsTab target={target} userId={userId} canWrite={canWrite} />
+            </div>
+          )}
+          {visited.has('aggregate') && (
+            <div className="section" hidden={section !== 'aggregate'}>
+              <AggregateTab target={target} userId={userId} />
+            </div>
+          )}
+          {section === 'index' && <IndexesTab target={target} canWrite={canWrite} onChanged={onChanged} />}
+        </>
       ) : (
-        section === 'data' && <DataTab target={target} canWrite={canWrite} />
+        <>
+          {section === 'data' && <DataTab target={target} canWrite={canWrite} />}
+          {section === 'structure' && <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
+        </>
       )}
-      {section === 'structure' && <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
       {section === 'info' && documents && (
         <InfoTab
           target={target}

@@ -43,7 +43,7 @@ export function adminRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     if (!ADMIN_SUPPORT[connection.engine].includes(op.kind)) throw new HttpError(400, 'unsupported_operation', op.kind);
 
     const adapter = open(connection, { timeoutMs: TIMEOUT_MS });
-    const plan = await remote(() => adapter.planAdmin(db, op));
+    const plan = await remote(() => adapter.planAdmin(db, op, { admin: user.role === 'admin', write: true }));
     if (preview) return { statements: plan.statements };
 
     const expected = destroys(op);

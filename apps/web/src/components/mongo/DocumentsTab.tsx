@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EXPORT_MAX_ROWS, MONGO_PAGE_SIZES, type MongoField, type MongoFindResult, type MongoSort } from '@ologicdb/shared/model';
+import { EXPORT_MAX_ROWS, MONGO_PAGE_SIZES, wrapperOf, type MongoField, type MongoFindResult, type MongoSort } from '@ologicdb/shared/model';
 import { api, download } from '../../api';
 import { useStored } from '../../useStored';
 import { Icon } from '../Icon';
@@ -9,12 +9,33 @@ import { ImportDialog } from '../ImportDialog';
 import { DocumentEditor } from '../RowEditor';
 import { params, type ObjectTarget } from '../Tree';
 import { ErrorMessage } from '../ui';
-import { columnsOf, flatten, JsonView, moved, NO_PREFS, TableView, TreeView, type ColumnPrefs } from './DocumentViews';
+import { columnsOf, flatten, JsonView, moved, NO_PREFS, TableView, TreeView, valueAt, type ColumnPrefs } from './DocumentViews';
+import { ContextMenu, copyText, FieldDialog, type Change } from './FieldTools';
 import { FilterBar } from './FilterBar';
 import type { Json } from './format';
 
 const VIEWS = ['table', 'tree', 'json'] as const;
-type Editing = { index: number | null } | null;
+/** `copy` : document de départ d'une duplication. */
+type Editing = { index: number | null; copy?: string } | null;
+type Menu = { x: number; y: number; index: number; path: string } | null;
+/** `index` : champ d'un document ; sinon, la sélection. */
+type Fielding = { index?: number; path?: string; initial?: string } | null;
+
+/** Le document sans son `_id`, pour en créer un autre. */
+function withoutId(text: string): string {
+  const { _id, ...rest } = JSON.parse(text) as Json;
+  return JSON.stringify(rest, null, 2);
+}
+
+/** `_id` saisi différent de celui d'origine ; faux si le texte n'est pas lisible. */
+function changesId(text: string, original: string): boolean {
+  try {
+    const { _id } = JSON.parse(text) as Json;
+    return _id !== undefined && JSON.stringify(_id) !== JSON.stringify((JSON.parse(original) as Json)._id);
+  } catch {
+    return false;
+  }
+}
 
 export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarget; userId: string; canWrite: boolean }) {
   const { t } = useTranslation();
@@ -27,6 +48,10 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
   const [prefs, setPrefs] = useStored<ColumnPrefs>(`mongo-columns:${userId}:${JSON.stringify([target.connectionId, target.database, target.name])}`, NO_PREFS);
   const [editing, setEditing] = useState<Editing>(null);
   const [importing, setImporting] = useState(false);
+  const [menu, setMenu] = useState<Menu>(null);
+  const [fielding, setFielding] = useState<Fielding>(null);
+  /** Documents cochés, désignés par leur `_id` pour survivre à une relecture. */
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   /** Position de début de chaque page déjà atteinte, pour les lire sans les recompter. */
   const cursors = useRef(new Map<number, string>());
 
@@ -53,15 +78,19 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
     mutationFn: (format: 'csv' | 'json') => download(`${url}/mongo/export`, { ...object, filter: applied, sort, format }, `${target.name}.${format}`),
   });
   const write = useMutation({
-    mutationFn: ({ method, body }: { method: string; body: object }) => api(`${url}/rows`, method, { ...object, ...body }),
+    mutationFn: ({ method, path = 'rows', body }: { method: string; path?: string; body: object }) =>
+      api(`${url}/${path}`, method, { ...object, ...body }),
     onSuccess: async () => {
       setEditing(null);
+      setFielding(null);
+      setSelected(new Set());
       cursors.current.clear();
       await client.invalidateQueries({ queryKey: scope });
     },
   });
 
   const restart = () => {
+    setSelected(new Set());
     cursors.current.clear();
     setOffset(0);
   };
@@ -76,6 +105,7 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
   };
   const go = (next: number) => {
     if (next > offset && page?.next) cursors.current.set(next, page.next);
+    setSelected(new Set());
     setOffset(next);
   };
 
@@ -87,11 +117,61 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
     setEditing({ index });
   };
   const edit = (i: number) => rowEditable(i) && openEditor(i);
+  const chosen = (page?.keys ?? []).filter((k) => k && selected.has(k._id));
+  const toggle = (id: string) => {
+    const next = new Set(selected);
+    if (!next.delete(id)) next.add(id);
+    setSelected(next);
+  };
+  const select = editable
+    ? (i: number) => {
+        const id = page?.keys[i]?._id;
+        return id !== undefined && <input type="checkbox" aria-label={`${t('mongo.select')} ${offset + i + 1}`} checked={selected.has(id)} onChange={() => toggle(id)} />;
+      }
+    : undefined;
+
+  const openMenu = (index: number, path: string, event: MouseEvent) => {
+    event.preventDefault();
+    write.reset();
+    setMenu({ x: event.clientX, y: event.clientY, index, path });
+  };
+  const menuItems = ({ index, path }: NonNullable<Menu>) => {
+    const value = valueAt(docs[index]!, path);
+    const changeable = rowEditable(index) && path !== '_id' && !path.startsWith('_id.');
+    return [
+      { label: t('mongo.copy'), run: () => copyText(typeof value === 'string' ? value : JSON.stringify(value ?? null)) },
+      ...(changeable
+        ? [
+            { label: t('mongo.editField'), run: () => setFielding({ index, path, initial: JSON.stringify(value ?? null, null, wrapperOf(value) ? 0 : 2) }) },
+            {
+              label: t('mongo.removeField'),
+              danger: true,
+              run: () => window.confirm(t('mongo.confirmUnset', { field: path })) && write.mutate({ method: 'POST', path: 'mongo/modify', body: { keys: [page!.keys[index]], unset: path } }),
+            },
+          ]
+        : []),
+    ];
+  };
+  const save = (change: Change) => {
+    const keys = fielding?.index === undefined ? chosen : [page!.keys[fielding.index]];
+    write.mutate({ method: 'POST', path: 'mongo/modify', body: { keys, ...change } });
+  };
+
   const actions = editable
     ? (i: number) =>
         rowEditable(i) && (
           <>
             <button aria-label={`${t('common.edit')} ${offset + i + 1}`} title={t('common.edit')} onClick={() => openEditor(i)}><Icon name="edit" /></button>
+            <button
+              aria-label={`${t('mongo.duplicate')} ${offset + i + 1}`}
+              title={t('mongo.duplicate')}
+              onClick={() => {
+                write.reset();
+                setEditing({ index: null, copy: withoutId(page!.documents[i]!) });
+              }}
+            >
+              <Icon name="copy" />
+            </button>
             <button
               className="danger"
               aria-label={`${t('common.delete')} ${offset + i + 1}`}
@@ -166,16 +246,52 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
         )}
       </div>
 
-      <ErrorMessage error={query.error ?? exporting.error ?? (editing ? null : write.error)} />
+      {chosen.length > 0 && (
+        <div className="actions selection">
+          <span>{t('mongo.selected', { count: chosen.length })}</span>
+          <button onClick={() => { write.reset(); setFielding({}); }}>{t('mongo.editSelection')}</button>
+          <button
+            className="danger"
+            onClick={() => window.confirm(t('mongo.confirmDeleteSelected', { count: chosen.length })) && write.mutate({ method: 'POST', path: 'mongo/delete', body: { keys: chosen } })}
+          >
+            {t('mongo.deleteSelection')}
+          </button>
+          <button onClick={() => setSelected(new Set())}>{t('mongo.clearSelection')}</button>
+        </div>
+      )}
+      <ErrorMessage error={query.error ?? exporting.error ?? (editing || fielding ? null : write.error)} />
       {exporting.data?.truncated && <p className="error">{t('data.truncatedExport', { count: EXPORT_MAX_ROWS })}</p>}
       {query.isPending && <p>{t('common.loading')}</p>}
       {editable && page?.keys.some((k) => !k) && <p className="muted">{t('mongo.notEditable')}</p>}
 
       {page && view === 'table' && (
-        <TableView rows={rows} columns={columns} prefs={prefs} onPrefs={setPrefs} sort={sort} onSort={toggleSort} actions={actions} onEdit={edit} />
+        <TableView
+          rows={rows}
+          columns={columns}
+          prefs={prefs}
+          onPrefs={setPrefs}
+          sort={sort}
+          onSort={toggleSort}
+          actions={actions && ((i) => <>{select?.(i)}{actions(i)}</>)}
+          onEdit={edit}
+          onField={openMenu}
+        />
       )}
-      {page && view === 'tree' && <TreeView key={`${offset} ${applied}`} docs={docs} actions={actions} />}
-      {page && view === 'json' && <JsonView texts={page.documents} actions={actions} />}
+      {page && view === 'tree' && <TreeView key={`${offset} ${applied}`} docs={docs} actions={actions} select={select} onField={openMenu} />}
+      {page && view === 'json' && <JsonView texts={page.documents} actions={actions} select={select} />}
+
+      {menu && <ContextMenu x={menu.x} y={menu.y} title={menu.path} items={menuItems(menu)} onClose={() => setMenu(null)} />}
+      {fielding && (
+        <FieldDialog
+          path={fielding.path}
+          initial={fielding.initial}
+          count={chosen.length}
+          error={write.error}
+          busy={write.isPending}
+          onClose={() => setFielding(null)}
+          onSave={save}
+        />
+      )}
 
       {importing && (
         <ImportDialog url={url} object={object} documents onClose={() => setImporting(false)} onDone={() => void client.invalidateQueries({ queryKey: scope })} />
@@ -183,15 +299,17 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
       {editing && page && (
         <DocumentEditor
           title={t(editing.index === null ? 'data.addDocument' : 'data.editDocument')}
-          initial={editing.index === null ? '{\n  \n}' : page.documents[editing.index]!}
+          initial={editing.index === null ? (editing.copy ?? '{\n  \n}') : page.documents[editing.index]!}
           error={write.error}
           busy={write.isPending}
           onClose={() => setEditing(null)}
-          onSave={(document) =>
-            editing.index === null
-              ? write.mutate({ method: 'POST', body: { document } })
-              : write.mutate({ method: 'PATCH', body: { key: page.keys[editing.index], original: page.documents[editing.index], document } })
-          }
+          onSave={(document) => {
+            if (editing.index === null) return write.mutate({ method: 'POST', body: { document } });
+            const original = page.documents[editing.index]!;
+            const changeId = changesId(document, original);
+            if (changeId && !window.confirm(t('mongo.confirmChangeId'))) return;
+            write.mutate({ method: 'PATCH', body: { key: page.keys[editing.index], original, document, changeId } });
+          }}
         />
       )}
     </div>

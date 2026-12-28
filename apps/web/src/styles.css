@@ -212,3 +212,17 @@ td.number { text-align: right; font-variant-numeric: tabular-nums; }
 tfoot td, tfoot th { font-weight: 600; background: var(--raised); }
 button.link { border: 0; background: none; padding: 0; color: var(--accent); }
 table.sortable th button { border: 0; background: none; padding: 0; }
+
+.grid col.row-actions { width: 76px; }
+.data:not(.aggregate) .grid col.row-actions { width: 130px; }
+.grid td input[type='checkbox'] { vertical-align: middle; margin: 0 4px 0 0; }
+.context-menu { position: fixed; z-index: 20; display: flex; flex-direction: column; min-width: 200px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 12px 30px rgb(0 0 0 / 0.25); }
+.context-menu button { border: 0; background: none; text-align: left; }
+.context-menu button:hover, .context-menu button:focus-visible { background: var(--hover); }
+.documents.selectable .document-card { padding-left: 34px; padding-right: 110px; }
+.card-select { position: absolute; top: 8px; left: 10px; }
+.selection { padding: 4px 10px; background: var(--accent-soft); border-radius: 8px; }
+.aggregate { overflow: auto; }
+.aggregate > * { flex-shrink: 0; }
+.aggregate > .grid, .aggregate > .documents { flex: none; max-height: 420px; }
+.info > * { flex-shrink: 0; }

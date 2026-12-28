@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isSystemCollection, MONGO_STATS_MAX, sortCollections, type MongoCollectionStats, type MongoStats } from '@ologicdb/shared/model';
+import { isSystemCollection, MONGO_STATS_MAX, sortCollections, type AdminKind, type AdminOp, type MongoCollectionStats, type MongoStats } from '@ologicdb/shared/model';
 import { api } from '../../api';
 import { useStored } from '../../useStored';
+import { AdminDialog } from '../AdminDialog';
 import { params, type DatabaseTarget, type ObjectTarget } from '../Tree';
 import { ErrorMessage } from '../ui';
 import { bytes } from './format';
@@ -50,8 +51,17 @@ type SortKey = 'name' | (typeof COLUMNS)[number];
 const shown = (key: (typeof COLUMNS)[number], value: number | null) =>
   value === null ? '—' : key === 'count' || key === 'indexes' ? value.toLocaleString() : bytes(value);
 
-export function DatabasePage({ target, userId, onOpen }: { target: DatabaseTarget; userId: string; onOpen: (o: ObjectTarget) => void }) {
+interface Props {
+  target: DatabaseTarget;
+  userId: string;
+  canWrite: boolean;
+  onOpen: (o: ObjectTarget) => void;
+  onChanged: (op: AdminOp) => void;
+}
+
+export function DatabasePage({ target, userId, canWrite, onOpen, onChanged }: Props) {
   const { t } = useTranslation();
+  const [creating, setCreating] = useState<AdminKind | null>(null);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'name', desc: false });
   const [showSystem] = useStored(`mongo-system:${userId}:${target.connectionId}`, false);
   const query = useQuery({
@@ -83,6 +93,23 @@ export function DatabasePage({ target, userId, onOpen }: { target: DatabaseTarge
     <>
       <h2>{target.database}</h2>
       <p className="muted">{target.connectionName}</p>
+      {canWrite && (
+        <div className="actions">
+          <button onClick={() => setCreating('createTable')}>{t('admin.newCollection')}</button>
+          <button onClick={() => setCreating('createView')} disabled={!all.length}>{t('admin.newView')}</button>
+        </div>
+      )}
+      {creating && (
+        <AdminDialog
+          context={target}
+          request={{ kind: creating, collections: sortCollections(all.filter((c) => !isSystemCollection(c.name))).map((c) => c.name) }}
+          onClose={() => setCreating(null)}
+          onDone={(op) => {
+            setCreating(null);
+            onChanged(op);
+          }}
+        />
+      )}
       {query.isPending && <p>{t('common.loading')}</p>}
       <ErrorMessage error={query.error} />
       {query.data?.truncated && <p className="muted">{t('mongo.statsTruncated', { count: MONGO_STATS_MAX })}</p>}

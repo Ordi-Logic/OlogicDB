@@ -1,4 +1,4 @@
-import type { AdminOp, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { AdminOp, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -48,6 +48,8 @@ export interface RowUpdate extends RowInput {
   key: Values;
   /** MongoDB : document tel que lu, pour détecter une modification concurrente. */
   original?: string;
+  /** MongoDB : le changement de `_id` est confirmé, le document est recréé. */
+  changeId?: boolean;
 }
 
 export interface DataAccess {
@@ -67,6 +69,8 @@ export interface RawSet {
 export interface RunOptions {
   maxRows: number;
   signal?: AbortSignal;
+  /** MongoDB : droits à vérifier sur la requête ; absents, les plus restreints. */
+  rights?: DocumentUser;
 }
 
 export interface QueryAccess {
@@ -90,7 +94,7 @@ export interface AdminPlan {
 }
 
 export interface AdminAccess {
-  planAdmin(database: string, op: AdminOp): Promise<AdminPlan>;
+  planAdmin(database: string, op: AdminOp, rights?: DocumentUser): Promise<AdminPlan>;
   /** Comptes du serveur (MongoDB : de la base d'authentification). */
   listUsers(database: string): Promise<DbUser[]>;
   /** Retourne le nombre de lignes insérées. En SQL, tout est annulé à la première erreur. */
@@ -113,12 +117,19 @@ export interface DocumentAccess {
   countMatching(ref: ObjectRef, filter: string, user: DocumentUser): Promise<number>;
   /** Tous les documents filtrés, dans la limite de `max`, pour l'export. */
   page(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, max: number, user: DocumentUser): Promise<RawPage>;
+  indexes(ref: ObjectRef): Promise<MongoIndex[]>;
+  /** `$set` ou `$unset` d'un champ sur des documents désignés par leur clé ; retourne le nombre trouvé. */
+  modify(ref: ObjectRef, keys: Values[], change: { set?: { path: string; value: string }; unset?: string }): Promise<number>;
+  removeMany(ref: ObjectRef, keys: Values[]): Promise<number>;
+  aggregate(ref: ObjectRef, pipeline: string, options: { limit: number; signal?: AbortSignal }, user: DocumentUser): Promise<Omit<MongoAggregateResult, 'durationMs'>>;
 }
 
 /** Ce que les garde-fous doivent savoir de l'utilisateur. */
 export interface DocumentUser {
   /** $where, $function et $accumulator exécutent du code sur le serveur. */
   admin: boolean;
+  /** $out et $merge écrivent. */
+  write: boolean;
 }
 export interface DocumentQuery {
   /** Extended JSON ; vide : tous les documents. */

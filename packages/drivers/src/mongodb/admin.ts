@@ -1,8 +1,9 @@
 import type { Document } from 'mongodb';
 import { SYSTEM_DATABASES, type AdminOp, type DbUser, type GrantLevel } from '@ologicdb/shared/model';
-import { DataError, type AdminAccess, type ImportRow } from '../types';
+import { DataError, type AdminAccess, type DocumentUser, type ImportRow } from '../types';
 import type { Run } from './client';
 import { parse, parseValue, stringify } from './ejson';
+import { assertSafe, NO_RIGHTS } from './guard';
 
 const ROLES: Record<GrantLevel, string> = { read: 'read', write: 'readWrite', all: 'dbOwner' };
 const BATCH = 1000;
@@ -13,7 +14,8 @@ interface Step {
   shown?: Document;
 }
 
-function parsePipeline(text: string): Document[] {
+/** Une vue ne peut ni écrire ni, pour qui n'est pas administrateur, exécuter du code. */
+function parsePipeline(text: string, rights: DocumentUser): Document[] {
   let value: unknown;
   try {
     value = parse(text);
@@ -21,11 +23,26 @@ function parsePipeline(text: string): Document[] {
     throw new DataError('invalid_document', (err as Error).message);
   }
   if (!Array.isArray(value)) throw new DataError('invalid_document', 'pipeline');
+  assertSafe(value, { ...rights, write: false });
   return value as Document[];
 }
 
+/** Options d'index saisies en JSON ; les clés et le nom viennent du formulaire. */
+function indexOptions(text: string | undefined, rights: DocumentUser): Document {
+  if (!text?.trim()) return {};
+  let value: unknown;
+  try {
+    value = parse(text);
+  } catch (err) {
+    throw new DataError('invalid_document', (err as Error).message);
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || 'key' in value || 'name' in value) throw new DataError('invalid_document', 'options');
+  assertSafe(value, rights);
+  return value as Document;
+}
+
 /** Toutes les opérations sont des commandes du serveur : l'aperçu est exactement ce qui sera envoyé. */
-function commands(database: string, authDb: string, op: AdminOp): Step[] {
+function commands(database: string, authDb: string, op: AdminOp, rights: DocumentUser): Step[] {
   const here = (command: Document): Step[] => [{ database, command }];
   const users = (command: Document, shown?: Document): Step => ({ database: authDb, command, shown });
   const secret = (command: Document) => users(command, { ...command, pwd: '***' });
@@ -49,13 +66,24 @@ function commands(database: string, authDb: string, op: AdminOp): Step[] {
     case 'createIndex':
       return here({
         createIndexes: op.name,
-        indexes: [{ name: op.index, unique: op.unique, key: Object.fromEntries(op.columns.map((c) => [c.name, c.dir === 'asc' ? 1 : -1])) }],
+        indexes: [{
+          ...indexOptions(op.options, rights),
+          name: op.index,
+          key: Object.fromEntries(op.columns.map((c) => [c.name, c.dir === 'asc' ? 1 : -1])),
+          unique: op.unique,
+          ...(op.sparse ? { sparse: true } : {}),
+          ...(op.ttl === undefined ? {} : { expireAfterSeconds: op.ttl }),
+        }],
       });
     case 'dropIndex':
+      // `*` les supprimerait tous.
+      if (op.index === '_id_' || op.index === '*') throw new DataError('forbidden_statement', op.index);
       return here({ dropIndexes: op.name, index: op.index });
     case 'createView':
       if (!op.source) throw new DataError('unsupported_operation', 'source');
-      return here({ create: op.name, viewOn: op.source, pipeline: parsePipeline(op.definition) });
+      return here({ create: op.name, viewOn: op.source, pipeline: parsePipeline(op.definition, rights) });
+    case 'updateView':
+      return here({ collMod: op.name, viewOn: op.source, pipeline: parsePipeline(op.definition, rights) });
     case 'createUser':
       return [secret({ createUser: op.username, pwd: op.password, roles: [] })];
     case 'setPassword':
@@ -91,8 +119,8 @@ function toDocument(row: ImportRow, index: number): Document {
 
 export function mongoAdmin(run: Run, authDb: string): AdminAccess {
   return {
-    async planAdmin(database, op) {
-      const steps = commands(database, authDb, op);
+    async planAdmin(database, op, rights = NO_RIGHTS) {
+      const steps = commands(database, authDb, op, rights);
       return {
         statements: steps.map((s) => `// ${s.database}\n${stringify(s.shown ?? s.command)}`),
         execute: () =>

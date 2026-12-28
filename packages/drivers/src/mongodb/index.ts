@@ -18,7 +18,7 @@ export function mongodb(config: ConnectionConfig): Adapter {
     ...mongoAdmin(run, authDb),
     // Une requête saisie s'interrompt en fermant son client : il n'est donc pas partagé.
     ...mongoQuery(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
-    documents: mongoTree(run, config.timeoutMs ?? TIMEOUT_MS),
+    documents: mongoTree(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
 
     test: () => dedicated(config)(async (c) => {
       const admin = c.db('admin');

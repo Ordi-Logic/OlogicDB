@@ -1,5 +1,5 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useReducer, useRef, type DragEvent, type PointerEvent, type ReactNode } from 'react';
+import { useReducer, useRef, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MongoSort } from '@ologicdb/shared/model';
 import { describeValue, isDocument, Value, type Json } from './format';
@@ -37,6 +37,12 @@ export function moved(columns: string[], column: string, to: number): string[] {
   return next;
 }
 
+/** Clic droit sur le champ d'un document ; `path` est pointé (`a.b`). */
+export type FieldMenu = (index: number, path: string, event: MouseEvent) => void;
+
+/** Case de sélection d'un document ; null s'il ne peut pas être modifié. */
+export type Selector = (index: number) => ReactNode;
+
 interface TableProps {
   rows: Json[];
   columns: string[];
@@ -44,12 +50,13 @@ interface TableProps {
   onPrefs: (prefs: ColumnPrefs) => void;
   sort: MongoSort[];
   /** `add` : Maj+clic, pour trier sur plusieurs colonnes. */
-  onSort: (field: string, add: boolean) => void;
+  onSort?: (field: string, add: boolean) => void;
   actions?: (index: number) => ReactNode;
-  onEdit: (index: number) => void;
+  onEdit?: (index: number) => void;
+  onField?: FieldMenu;
 }
 
-export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions, onEdit }: TableProps) {
+export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions, onEdit, onField }: TableProps) {
   const { t } = useTranslation();
   const visibleColumns = columns.filter((c) => !prefs.hidden.includes(c));
   const scroller = useRef<HTMLDivElement>(null);
@@ -96,7 +103,7 @@ export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={drop(c)}
                 >
-                  <button title={t('mongo.sortHelp')} onClick={(e) => onSort(c, e.shiftKey)}>
+                  <button title={onSort && t('mongo.sortHelp')} onClick={(e) => onSort?.(c, e.shiftKey)}>
                     {c} {dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : ''}{dir && sort.length > 1 ? at + 1 : ''}
                   </button>
                   <span className="column-resizer" aria-hidden="true" onPointerDown={resize(c)} draggable={false} onDragStart={(e) => e.preventDefault()} />
@@ -108,12 +115,12 @@ export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions
         <tbody>
           {before > 0 && <tr style={{ height: before }} />}
           {visible.map(({ index }) => (
-            <tr key={index} style={{ height: ROW_HEIGHT }} onDoubleClick={() => onEdit(index)}>
+            <tr key={index} style={{ height: ROW_HEIGHT }} onDoubleClick={() => onEdit?.(index)}>
               {actions && <td>{actions(index)}</td>}
               {visibleColumns.map((c) => {
                 const value = rows[index]![c];
                 return (
-                  <td key={c} title={value === undefined ? '' : describeValue(value).text.slice(0, 500)}>
+                  <td key={c} title={value === undefined ? '' : describeValue(value).text.slice(0, 500)} onContextMenu={onField && ((e) => onField(index, c, e))}>
                     <Value value={value} />
                   </td>
                 );
@@ -129,19 +136,23 @@ export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions
 }
 
 /** Les branches ne sont construites qu'à l'ouverture. */
-function Branch({ name, value }: { name: string; value: unknown }) {
+function Branch({ name, value, path, onField }: { name: string; value: unknown; path: string; onField?: (path: string, event: MouseEvent) => void }) {
   const nested = isDocument(value) || Array.isArray(value);
+  const menu = onField && ((e: MouseEvent) => {
+    e.stopPropagation();
+    onField(path, e);
+  });
   if (!nested) {
     return (
-      <li>
+      <li onContextMenu={menu}>
         <span className="key">{name}</span>: <Value value={value} />
       </li>
     );
   }
   return (
-    <li>
+    <li onContextMenu={menu}>
       <Lazy summary={<><span className="key">{name}</span> <small className="muted">{Array.isArray(value) ? `[${value.length}]` : `{${Object.keys(value).length}}`}</small></>}>
-        {() => <ul>{Object.entries(value).map(([k, v]) => <Branch key={k} name={k} value={v} />)}</ul>}
+        {() => <ul>{Object.entries(value).map(([k, v]) => <Branch key={k} name={k} value={v} path={`${path}.${k}`} onField={onField} />)}</ul>}
       </Lazy>
     </li>
   );
@@ -167,34 +178,56 @@ function Lazy({ summary, children, open }: { summary: ReactNode; children: () =>
   );
 }
 
-export function TreeView({ docs, actions }: { docs: Json[]; actions?: (index: number) => ReactNode }) {
+interface CardProps {
+  actions?: (index: number) => ReactNode;
+  select?: Selector;
+}
+
+function Card({ index, actions, select, children }: CardProps & { index: number; children: ReactNode }) {
+  return (
+    <section className="document-card">
+      {select && <div className="card-select">{select(index)}</div>}
+      {actions && <div className="card-actions">{actions(index)}</div>}
+      {children}
+    </section>
+  );
+}
+
+export function TreeView({ docs, actions, select, onField }: CardProps & { docs: Json[]; onField?: FieldMenu }) {
   const { t } = useTranslation();
   return (
-    <div className="documents">
+    <div className={select ? 'documents selectable' : 'documents'}>
       {docs.map((doc, i) => (
-        <section key={i} className="document-card">
-          {actions && <div className="card-actions">{actions(i)}</div>}
+        <Card key={i} index={i} actions={actions} select={select}>
           <Lazy open={docs.length <= 20} summary={<><span className="key">_id</span>: <Value value={doc._id} /></>}>
-            {() => <ul>{Object.entries(doc).map(([k, v]) => <Branch key={k} name={k} value={v} />)}</ul>}
+            {() => (
+              <ul>
+                {Object.entries(doc).map(([k, v]) => (
+                  <Branch key={k} name={k} value={v} path={k} onField={onField && ((path, e) => onField(i, path, e))} />
+                ))}
+              </ul>
+            )}
           </Lazy>
-        </section>
+        </Card>
       ))}
       {!docs.length && <p className="muted">{t('common.empty')}</p>}
     </div>
   );
 }
 
-export function JsonView({ texts, actions }: { texts: string[]; actions?: (index: number) => ReactNode }) {
+export function JsonView({ texts, actions, select }: CardProps & { texts: string[] }) {
   const { t } = useTranslation();
   return (
-    <div className="documents">
+    <div className={select ? 'documents selectable' : 'documents'}>
       {texts.map((text, i) => (
-        <section key={i} className="document-card">
-          {actions && <div className="card-actions">{actions(i)}</div>}
+        <Card key={i} index={i} actions={actions} select={select}>
           <pre>{text}</pre>
-        </section>
+        </Card>
       ))}
       {!texts.length && <p className="muted">{t('common.empty')}</p>}
     </div>
   );
 }
+
+export const valueAt = (doc: Json, path: string): unknown =>
+  path in doc ? doc[path] : path.split('.').reduce<unknown>((v, key) => (v !== null && typeof v === 'object' ? (v as Json)[key] : undefined), doc);
