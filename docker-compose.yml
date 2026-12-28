@@ -1,0 +1,14 @@
+services:
+  ologicdb:
+    build: .
+    image: ologicdb:latest
+    restart: unless-stopped
+    ports: ['127.0.0.1:3300:3300']
+    volumes: ['ologicdb-data:/data']
+    environment:
+      # À activer derrière un proxy HTTPS :
+      # OLOGICDB_SECURE_COOKIE: '1'
+      # OLOGICDB_TRUST_PROXY: '1'
+      OLOGICDB_DATA_DIR: /data
+volumes:
+  ologicdb-data:

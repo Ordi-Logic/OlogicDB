@@ -1,0 +1,80 @@
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import { DuplicateError, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredUser } from './types';
+
+const SCHEMA = `
+  create table if not exists users (id text primary key, username_key text not null unique, data text not null);
+  create table if not exists connections (id text primary key, data text not null);
+  create table if not exists sessions (token_hash text primary key, user_id text not null, expires_at integer not null);
+`;
+
+export function sqliteRepository(file: string): ConfigRepository {
+  mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const db = new Database(file);
+  db.pragma('journal_mode = WAL');
+  db.exec(SCHEMA);
+
+  const one = <T>(sql: string, ...params: unknown[]): T | null => {
+    const row = db.prepare(sql).get(...params) as { data: string } | undefined;
+    return row ? (JSON.parse(row.data) as T) : null;
+  };
+  const many = <T>(sql: string): T[] => (db.prepare(sql).all() as { data: string }[]).map((r) => JSON.parse(r.data) as T);
+
+  return {
+    listUsers: async () => many<StoredUser>('select data from users order by username_key'),
+    getUser: async (id) => one<StoredUser>('select data from users where id = ?', id),
+    findUser: async (name) => one<StoredUser>('select data from users where username_key = ?', usernameKey(name)),
+    async createUser(user) {
+      try {
+        db.prepare('insert into users values (?, ?, ?)').run(user.id, usernameKey(user.username), JSON.stringify(user));
+      } catch (err) {
+        if ((err as { code?: string }).code === 'SQLITE_CONSTRAINT_UNIQUE') throw new DuplicateError(user.username);
+        throw err;
+      }
+    },
+    async updateUser(user) {
+      db.prepare('update users set data = ? where id = ?').run(JSON.stringify(user), user.id);
+    },
+    async deleteUser(id) {
+      db.transaction(() => {
+        db.prepare('delete from users where id = ?').run(id);
+        db.prepare('delete from sessions where user_id = ?').run(id);
+        for (const c of many<StoredConnection>('select data from connections')) {
+          if (!c.userIds.includes(id)) continue;
+          c.userIds = c.userIds.filter((u) => u !== id);
+          db.prepare('update connections set data = ? where id = ?').run(JSON.stringify(c), c.id);
+        }
+      })();
+    },
+
+    listConnections: async () =>
+      many<StoredConnection>('select data from connections').sort((a, b) => a.name.localeCompare(b.name)),
+    getConnection: async (id) => one<StoredConnection>('select data from connections where id = ?', id),
+    async saveConnection(c) {
+      db.prepare('insert into connections values (?, ?) on conflict(id) do update set data = excluded.data').run(c.id, JSON.stringify(c));
+    },
+    async deleteConnection(id) {
+      db.prepare('delete from connections where id = ?').run(id);
+    },
+
+    async createSession(s) {
+      db.prepare('delete from sessions where expires_at < ?').run(Date.now());
+      db.prepare('insert into sessions values (?, ?, ?)').run(s.tokenHash, s.userId, s.expiresAt);
+    },
+    async getSession(tokenHash) {
+      const row = db
+        .prepare('select token_hash as tokenHash, user_id as userId, expires_at as expiresAt from sessions where token_hash = ?')
+        .get(tokenHash) as Session | undefined;
+      return row && row.expiresAt > Date.now() ? row : null;
+    },
+    async deleteSession(tokenHash) {
+      db.prepare('delete from sessions where token_hash = ?').run(tokenHash);
+    },
+    async deleteUserSessions(userId, except = '') {
+      db.prepare('delete from sessions where user_id = ? and token_hash <> ?').run(userId, except);
+    },
+
+    close: async () => void db.close(),
+  };
+}

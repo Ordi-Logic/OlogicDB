@@ -1,0 +1,29 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** Racine du dépôt, identique depuis src/ et dist/. */
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+export interface Env {
+  dataDir: string;
+  secret?: string;
+  /** Dossiers dans lesquels les connexions SQLite peuvent ouvrir des fichiers. */
+  sqliteDirs: string[];
+  secureCookie: boolean;
+  trustProxy: boolean;
+  webDir: string;
+}
+
+export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
+  const dataDir = path.resolve(vars.OLOGICDB_DATA_DIR ?? path.join(ROOT, 'data'));
+  return {
+    dataDir,
+    secret: vars.OLOGICDB_SECRET,
+    sqliteDirs: (vars.OLOGICDB_SQLITE_DIRS?.split(path.delimiter).filter(Boolean) ?? [path.join(dataDir, 'sqlite')]).map((d) =>
+      path.resolve(d),
+    ),
+    secureCookie: vars.OLOGICDB_SECURE_COOKIE === '1',
+    trustProxy: vars.OLOGICDB_TRUST_PROXY === '1',
+    webDir: path.join(ROOT, 'apps/web/dist'),
+  };
+}

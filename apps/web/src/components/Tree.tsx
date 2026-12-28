@@ -1,0 +1,153 @@
+import { useQuery } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { CAPABILITIES, type ConnectionSummary, type DbObject, type ObjectDescription } from '@ologicdb/shared/model';
+import { api } from '../api';
+import { ErrorMessage } from './ui';
+
+export interface ObjectTarget {
+  connectionId: string;
+  connectionName: string;
+  database: string;
+  schema?: string;
+  name: string;
+}
+
+export const params = (o: Record<string, string | undefined>) =>
+  new URLSearchParams(Object.entries(o).filter((e): e is [string, string] => e[1] !== undefined)).toString();
+
+export const describeQuery = (o: ObjectTarget) => ({
+  queryKey: ['tree', o.connectionId, 'describe', o.database, o.schema, o.name],
+  queryFn: () => api<ObjectDescription>(`/connections/${o.connectionId}/describe?${params({ db: o.database, schema: o.schema, name: o.name })}`),
+});
+
+interface NodeProps {
+  icon: string;
+  label: string;
+  hint?: string;
+  /** Absent pour une feuille. Monté seulement à l'ouverture, ce qui charge à la demande. */
+  children?: () => ReactNode;
+  onSelect?: () => void;
+  selectLabel?: string;
+}
+
+function Node({ icon, label, hint, children, onSelect, selectLabel }: NodeProps) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  return (
+    <li>
+      <div className="node">
+        {children ? (
+          <button className="toggle" aria-expanded={open} aria-label={t(open ? 'tree.collapse' : 'tree.expand', { name: label })} onClick={() => setOpen(!open)}>
+            {open ? '▾' : '▸'}
+          </button>
+        ) : (
+          <span className="toggle" />
+        )}
+        <button
+          className="node-label"
+          title={selectLabel ?? label}
+          onClick={() => (onSelect ? onSelect() : setOpen(!open))}
+        >
+          <span aria-hidden="true">{icon}</span> {label}
+        </button>
+        {hint && <small>{hint}</small>}
+      </div>
+      {open && children && <ul>{children()}</ul>}
+    </li>
+  );
+}
+
+function Loaded<T>({ queryKey, queryFn, render }: { queryKey: unknown[]; queryFn: () => Promise<T[]>; render: (item: T) => ReactNode }) {
+  const { t } = useTranslation();
+  const query = useQuery({ queryKey, queryFn });
+  if (query.isPending) return <li className="muted">{t('common.loading')}</li>;
+  if (query.error) return <li><ErrorMessage error={query.error} /></li>;
+  if (!query.data.length) return <li className="muted">{t('common.empty')}</li>;
+  return <>{query.data.map(render)}</>;
+}
+
+function ObjectParts({ target, documents }: { target: ObjectTarget; documents: boolean }) {
+  const { t } = useTranslation();
+  const query = useQuery(describeQuery(target));
+  if (query.isPending) return <li className="muted">{t('common.loading')}</li>;
+  if (query.error) return <li><ErrorMessage error={query.error} /></li>;
+  const { columns, indexes, keys } = query.data;
+  return (
+    <>
+      <Node icon="▤" label={`${t(documents ? 'tree.fields' : 'tree.columns')} (${columns.length})`}>
+        {() => columns.map((c) => <Node key={c.name} icon={c.primaryKey ? '🔑' : '·'} label={c.name} hint={c.type} />)}
+      </Node>
+      <Node icon="⚡" label={`${t('tree.indexes')} (${indexes.length})`}>
+        {() => indexes.map((i) => <Node key={i.name} icon="·" label={i.name} hint={i.columns.join(', ')} />)}
+      </Node>
+      {!documents && (
+        <Node icon="🔗" label={`${t('tree.keys')} (${keys.length})`}>
+          {() => keys.map((k) => <Node key={k.name} icon="·" label={k.name} hint={t(`keyKinds.${k.kind}`)} />)}
+        </Node>
+      )}
+    </>
+  );
+}
+
+export function Tree({ connections, onOpen }: { connections: ConnectionSummary[]; onOpen: (o: ObjectTarget) => void }) {
+  const { t } = useTranslation();
+
+  function objects(c: ConnectionSummary, database: string, schema?: string) {
+    return (
+      <Loaded
+        queryKey={['tree', c.id, 'objects', database, schema]}
+        queryFn={() => api<DbObject[]>(`/connections/${c.id}/objects?${params({ db: database, schema })}`)}
+        render={(o) => {
+          const target = { connectionId: c.id, connectionName: c.name, database, schema, name: o.name };
+          return (
+            <Node
+              key={o.name}
+              icon={o.kind === 'view' ? '👁' : o.kind === 'collection' ? '{}' : '▦'}
+              label={o.name}
+              hint={o.kind === 'view' ? t('tree.view') : undefined}
+              onSelect={() => onOpen(target)}
+              selectLabel={t('tree.open', { name: o.name })}
+            >
+              {() => <ObjectParts target={target} documents={CAPABILITIES[c.engine].documents} />}
+            </Node>
+          );
+        }}
+      />
+    );
+  }
+
+  return (
+    <ul className="tree">
+      {connections.map((c) => (
+        <Node key={c.id} icon="🔌" label={c.name} hint={c.engine}>
+          {() => (
+            <Loaded
+              queryKey={['tree', c.id, 'databases']}
+              queryFn={() => api<string[]>(`/connections/${c.id}/databases`)}
+              render={(database) => (
+                <Node key={database} icon="🗄" label={database}>
+                  {() =>
+                    CAPABILITIES[c.engine].schemas ? (
+                      <Loaded
+                        queryKey={['tree', c.id, 'schemas', database]}
+                        queryFn={() => api<string[]>(`/connections/${c.id}/schemas?${params({ db: database })}`)}
+                        render={(schema) => (
+                          <Node key={schema} icon="📁" label={schema}>
+                            {() => objects(c, database, schema)}
+                          </Node>
+                        )}
+                      />
+                    ) : (
+                      objects(c, database)
+                    )
+                  }
+                </Node>
+              )}
+            />
+          )}
+        </Node>
+      ))}
+    </ul>
+  );
+}

@@ -1,0 +1,155 @@
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import Database from 'better-sqlite3';
+import type { FastifyInstance } from 'fastify';
+import { MongoClient } from 'mongodb';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app';
+import { createContext } from '../src/context';
+import { createVault, loadKey } from '../src/crypto';
+import { loadEnv } from '../src/env';
+import { openStore, readBootstrap, type StoreChoice } from '../src/store';
+
+const IT = !!process.env.OLOGICDB_IT;
+const MONGO: StoreChoice = { type: 'mongodb', uri: 'mongodb://root:Test_pass_123@127.0.0.1:57017/?authSource=admin', database: 'ologicdb_test' };
+const PASSWORD = 'mot-de-passe-long';
+
+const stores: StoreChoice[] = [{ type: 'sqlite' }, MONGO];
+
+describe.each(stores)('API avec configuration $type', (store) => {
+  const enabled = store.type === 'sqlite' || IT;
+  const dataDir = mkdtempSync(path.join(tmpdir(), 'ologicdb-api-'));
+  const env = { ...loadEnv({ OLOGICDB_DATA_DIR: dataDir }), webDir: '/absent' };
+  const vault = createVault(loadKey(dataDir));
+  let app: FastifyInstance;
+
+  beforeAll(async () => {
+    if (store.type === 'mongodb' && IT) {
+      const client = new MongoClient(store.uri);
+      await client.db(store.database).dropDatabase();
+      await client.close();
+    }
+    const sqliteDir = env.sqliteDirs[0]!;
+    mkdirSync(sqliteDir, { recursive: true });
+    const db = new Database(path.join(sqliteDir, 'shop.db'));
+    db.exec('create table product (id integer primary key, label text)');
+    db.close();
+    app = await buildApp(createContext(env, vault, null, 'jeton'));
+  });
+  afterAll(async () => {
+    await app.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+
+  const call = async (method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', url: string, payload?: object, cookie?: string) => {
+    const res = await app.inject({ method, url, payload, headers: { 'x-ologicdb': '1', ...(cookie ? { cookie } : {}) } });
+    const session = res.cookies.find((c) => c.name === 'ologicdb_session');
+    return { status: res.statusCode, body: res.json(), cookie: session ? `${session.name}=${session.value}` : '' };
+  };
+  const login = (username: string, password = PASSWORD) => call('POST', '/api/auth/login', { username, password });
+
+  let admin = '';
+  let reader = '';
+  let readerId = '';
+  let connectionId = '';
+
+  describe.runIf(enabled)('parcours', () => {
+    it('exige le jeton d’installation', async () => {
+      expect((await call('GET', '/api/status')).body).toEqual({ installed: false, user: null });
+      expect((await login('root')).body.error).toBe('not_installed');
+      const setup = { token: 'faux', store, admin: { username: 'root', password: PASSWORD }, language: 'fr' };
+      expect((await call('POST', '/api/setup', setup)).body.error).toBe('invalid_setup_token');
+      const ok = await call('POST', '/api/setup', { ...setup, token: 'jeton' });
+      expect(ok.status).toBe(200);
+      expect(ok.body).not.toHaveProperty('passwordHash');
+      admin = ok.cookie;
+      expect((await call('POST', '/api/setup', setup)).status).toBe(409);
+      expect(readBootstrap(dataDir, vault)).toEqual(store);
+    });
+
+    it('refuse les écritures sans en-tête anti-CSRF', async () => {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/logout', headers: { cookie: admin } });
+      expect(res.statusCode).toBe(403);
+    });
+
+    it('authentifie', async () => {
+      expect((await login('root', 'mauvais')).status).toBe(401);
+      expect((await login('inconnu')).status).toBe(401);
+      expect((await login('ROOT')).status).toBe(200);
+      expect((await call('GET', '/api/users')).status).toBe(401);
+    });
+
+    it('gère les utilisateurs et protège le compte courant', async () => {
+      const created = await call('POST', '/api/users', { username: 'lea', password: PASSWORD, role: 'reader' }, admin);
+      expect(created.status).toBe(200);
+      readerId = created.body.id;
+      expect((await call('POST', '/api/users', { username: 'LEA', password: PASSWORD, role: 'reader' }, admin)).body.error).toBe('username_taken');
+      reader = (await login('lea')).cookie;
+      expect((await call('GET', '/api/users', undefined, reader)).status).toBe(403);
+      const me = (await call('GET', '/api/status', undefined, admin)).body.user;
+      expect((await call('PATCH', `/api/users/${me.id}`, { role: 'reader' }, admin)).body.error).toBe('cannot_modify_self');
+      expect((await call('DELETE', `/api/users/${me.id}`, undefined, admin)).body.error).toBe('cannot_modify_self');
+    });
+
+    it('enregistre une connexion sans exposer le mot de passe', async () => {
+      const input = { name: 'PG', engine: 'postgres', host: 'db.local', port: 5432, username: 'u', password: 'secret-db' };
+      const created = await call('POST', '/api/connections', input, admin);
+      expect(created.body).toMatchObject({ hasPassword: true });
+      expect(JSON.stringify((await call('GET', '/api/connections', undefined, admin)).body)).not.toContain('secret-db');
+
+      const { password: _, ...without } = input;
+      const id = created.body.id;
+      expect((await call('PUT', `/api/connections/${id}`, { ...without, name: 'PG 2' }, admin)).body.hasPassword).toBe(true);
+      expect((await call('PUT', `/api/connections/${id}`, { ...without, host: 'pirate.example' }, admin)).body.error).toBe('password_required');
+      expect((await call('POST', '/api/connections/test', { ...without, id, host: 'pirate.example' }, admin)).body.error).toBe('password_required');
+      await call('DELETE', `/api/connections/${id}`, undefined, admin);
+    });
+
+    it('limite SQLite au dossier autorisé', async () => {
+      const test = (file: string) => call('POST', '/api/connections/test', { name: 'x', engine: 'sqlite', file }, admin);
+      symlinkSync('/etc/hostname', path.join(env.sqliteDirs[0]!, 'lien.db'));
+      for (const file of ['/etc/passwd', '../config.sqlite', path.join(dataDir, 'config.sqlite'), 'lien.db']) {
+        expect((await test(file)).body.error, file).toBe('sqlite_path_forbidden');
+      }
+      expect((await test('absent.db')).body.error).toBe('sqlite_not_found');
+      expect((await test('shop.db')).body.version).toMatch(/^3\./);
+    });
+
+    it('n’ouvre une connexion qu’aux utilisateurs autorisés', async () => {
+      const input = { name: 'Boutique', engine: 'sqlite', file: 'shop.db' };
+      connectionId = (await call('POST', '/api/connections', input, admin)).body.id;
+      const base = `/api/connections/${connectionId}`;
+      expect((await call('GET', '/api/connections', undefined, reader)).body).toEqual([]);
+      expect((await call('GET', `${base}/databases`, undefined, reader)).status).toBe(404);
+
+      await call('PUT', base, { ...input, userIds: [readerId] }, admin);
+      expect((await call('GET', '/api/connections', undefined, reader)).body).toEqual([{ id: connectionId, name: 'Boutique', engine: 'sqlite' }]);
+      expect((await call('GET', `${base}/objects?db=main`, undefined, reader)).body).toEqual([{ name: 'product', kind: 'table' }]);
+      const described = await call('GET', `${base}/describe?db=main&name=product`, undefined, reader);
+      expect(described.body.columns.map((c: { name: string }) => c.name)).toEqual(['id', 'label']);
+      expect((await call('PUT', base, input, reader)).status).toBe(403);
+    });
+
+    it('conserve la configuration après redémarrage', async () => {
+      const reopened = await openStore(dataDir, readBootstrap(dataDir, vault)!);
+      expect((await reopened.listUsers()).map((u) => u.username)).toEqual(['lea', 'root']);
+      expect((await reopened.listConnections())[0]?.userIds).toEqual([readerId]);
+      await reopened.close();
+    });
+
+    it('coupe les sessions d’un compte désactivé puis supprimé', async () => {
+      await call('PATCH', `/api/users/${readerId}`, { disabled: true }, admin);
+      expect((await call('GET', '/api/connections', undefined, reader)).status).toBe(401);
+      expect((await login('lea')).status).toBe(401);
+      await call('DELETE', `/api/users/${readerId}`, undefined, admin);
+      expect((await call('GET', '/api/connections', undefined, admin)).body[0].userIds).toEqual([]);
+    });
+
+    it('limite les tentatives de connexion', async () => {
+      let status = 0;
+      for (let i = 0; i < 12; i++) status = (await login('root', 'mauvais')).status;
+      expect(status).toBe(429);
+    });
+  });
+});

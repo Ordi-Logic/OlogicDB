@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "target": "ES2023", "resolveJsonModule": true, "module": "ESNext", "moduleResolution": "Bundler", "strict": true,
+    "noEmit": true, "skipLibCheck": true, "esModuleInterop": true, "verbatimModuleSyntax": true,
+    "noUncheckedIndexedAccess": true, "types": ["node"], "lib": ["ES2023"]
+  },
+  "include": ["packages/*/src", "packages/*/test", "apps/server/src", "apps/server/test", "apps/web/test", "e2e", "*.ts"]
+}
