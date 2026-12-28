@@ -1,10 +1,10 @@
 import pg from 'pg';
 import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { sqlBuilder } from './builder';
-import { cancellable, collector, toTables } from './run';
+import { cancellable, collector, numberOrNull, sessionId, toTables } from './run';
 import { sqlAdmin } from './adminSql';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { NotFoundError, TABLE_COUNT_MAX, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `"${id.replaceAll('"', '""')}"`;
 
@@ -176,6 +176,84 @@ export function postgres(config: ConnectionConfig): Adapter {
         await client.end().catch(() => {});
       }
     },
+
+    server: {
+      async databases() {
+        const found = await run('', (q) =>
+          q<{ n: string; size: string | null }>(
+            `select datname as n, case when has_database_privilege(datname, 'CONNECT') then pg_database_size(datname) end as size
+               from pg_database where not datistemplate and datallowconn order by 1`,
+          ),
+        );
+        const result = [];
+        for (const [i, d] of found.entries()) {
+          // Le catalogue des tables est propre à chaque base : une connexion par base.
+          const tables = i < TABLE_COUNT_MAX
+            ? await run(d.n, (q) =>
+                q<{ n: string }>(
+                  `select count(*) as n from pg_class c join pg_namespace s on s.oid = c.relnamespace
+                    where c.relkind in ('r','p') and s.nspname !~ '^pg_' and s.nspname <> 'information_schema'`,
+                ),
+              ).then((r) => Number(r[0]!.n), () => null)
+            : null;
+          result.push({ name: d.n, size: numberOrNull(d.size), tables, system: d.n === 'postgres' });
+        }
+        return result;
+      },
+
+      info: () =>
+        run('', async (q) => {
+          const [r] = await q<{ version: string; host: string | null; uptime: string; connections: string; max: string }>(
+            `select current_setting('server_version') as version, host(inet_server_addr()) as host,
+                    floor(extract(epoch from now() - pg_postmaster_start_time())) as uptime,
+                    (select count(*) from pg_stat_activity where backend_type = 'client backend') as connections,
+                    current_setting('max_connections') as max`,
+          );
+          return {
+            version: r!.version, edition: null, host: r!.host,
+            uptime: Number(r!.uptime), connections: Number(r!.connections), maxConnections: Number(r!.max),
+          };
+        }),
+
+      sessions: () =>
+        run('', async (q) =>
+          (await q<{ id: number; u: string | null; d: string | null; client: string | null; status: string; seconds: string | null; query: string | null }>(
+            `select pid as id, usename as u, datname as d, host(client_addr) as client, state as status,
+                    floor(extract(epoch from now() - query_start)) as seconds, query
+               from pg_stat_activity
+              where backend_type = 'client backend' and state <> 'idle' and pid <> pg_backend_pid()
+              order by query_start`,
+          )).map((r) => ({
+            id: String(r.id), user: r.u ?? '', database: r.d ?? '', client: r.client ?? '',
+            status: r.status, seconds: Number(r.seconds ?? 0), query: r.query ?? '',
+          })),
+        ),
+
+      async kill(id) {
+        const pid = sessionId(id);
+        await run('', (q) => q('select pg_cancel_backend($1)', [pid]));
+      },
+    },
+
+    tableStats: (database) =>
+      run(database, async (q) =>
+        (await q<{ s: string; n: string; view: boolean; r: string | null; size: string | null; ix: string | null }>(
+          `select s.nspname as s, c.relname as n, c.relkind in ('v','m') as view,
+                  case when c.relkind <> 'v' and c.reltuples >= 0 then c.reltuples::bigint end as r,
+                  case when c.relkind <> 'v' then pg_table_size(c.oid) end as size,
+                  case when c.relkind <> 'v' then pg_indexes_size(c.oid) end as ix
+             from pg_class c join pg_namespace s on s.oid = c.relnamespace
+            where c.relkind in ('r','p','v','m','f') and s.nspname !~ '^pg_' and s.nspname <> 'information_schema'
+            order by 1, 2`,
+        )).map((o) => ({
+          schema: o.s,
+          name: o.n,
+          kind: o.view ? 'view' as const : 'table' as const,
+          rows: numberOrNull(o.r),
+          size: numberOrNull(o.size),
+          indexSize: numberOrNull(o.ix),
+        })),
+      ),
 
     listColumns: (database) =>
       run(database, async (q) =>

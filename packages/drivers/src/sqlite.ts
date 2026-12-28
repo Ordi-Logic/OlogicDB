@@ -109,6 +109,23 @@ export function sqlite(config: ConnectionConfig): Adapter {
     runQuery: (_database, text, { maxRows, signal }) =>
       runSqlite({ file: config.file, readonly: !!config.readOnly, sql: text, maxRows }, queryTimeout(config), signal),
 
+    // Les tailles par table demandent une extension absente : seules les lignes sont comptées.
+    tableStats: () =>
+      session('main', false, async (exec) => {
+        const { rows: objects } = await exec(
+          "select name, type from sqlite_schema where type in ('table','view') and name not like 'sqlite\\_%' escape '\\' order by 1",
+        );
+        const stats = [];
+        for (const { name, type } of objects as { name: string; type: 'table' | 'view' }[]) {
+          // Une table virtuelle dont le module manque ne doit pas cacher les autres.
+          const count = type === 'table'
+            ? await exec(`select count(*) as n from "${name.replaceAll('"', '""')}"`).then((r) => Number(r.rows[0]!.n), () => null)
+            : null;
+          stats.push({ name, kind: type, rows: count, size: null, indexSize: null });
+        }
+        return stats;
+      }),
+
     // Objet par objet : une vue cassée (table disparue) ne doit pas cacher tout le schéma.
     listColumns: () =>
       session('main', false, async (exec) => {

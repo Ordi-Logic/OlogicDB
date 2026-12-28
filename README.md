@@ -10,6 +10,7 @@ Disponible :
 - login local, LDAP / Active Directory et SSO (OpenID Connect), rôles (administrateur, éditeur, lecteur), accès attribué connexion par connexion ;
 - gestionnaire de connexions (mots de passe chiffrés), test de connexion ;
 - explorateur bases → schémas → tables/collections → colonnes, index, clés ; pour MongoDB, arbre propre aux collections, vues et buckets GridFS ;
+- page de chaque serveur et de chaque base, ouverte d'un clic dans l'explorateur ;
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
 - éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
 - constructeur visuel : jointures, filtres, tri, agrégats ;
@@ -43,6 +44,10 @@ Une requête s'exécute avec **tous les droits du compte de base** de la connexi
 - **MSSQL** : dans l'éditeur, les grands décimaux perdent en précision et les dates sont arrondies à la milliseconde ; convertissez en `nvarchar` si la valeur exacte compte.
 
 ## Administration
+
+Dans l'explorateur, cliquer une **connexion** ouvre la page du serveur : ses bases avec leurs tailles et, pour les administrateurs, les informations du serveur, les requêtes en cours (à interrompre au besoin) et les comptes. Cliquer une **base** ouvre la liste de ses tables et de ses vues, avec leurs tailles. SQLite n'a pas de serveur : sa connexion mène directement à la page de la base.
+
+Une valeur que le compte de la connexion n'a pas le droit de lire s'affiche « — » ; sous SQL Server, la liste des requêtes en cours demande `VIEW SERVER STATE`. Le nombre de lignes est l'estimation du moteur, sauf sous SQLite, qui les compte et ne donne pas de tailles par table. SQL Server ne sait pas interrompre une requête seule : la session est fermée.
 
 L'onglet **Structure** d'une table porte les actions sur ses colonnes et ses index (MongoDB : onglet **Index** des collections). Le bouton 🛠 d'une base dans l'explorateur ouvre la création de tables et de vues, et, pour les administrateurs, la gestion des bases et des comptes. L'import se fait depuis la grille de données.
 

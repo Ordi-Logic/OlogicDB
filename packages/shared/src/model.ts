@@ -266,6 +266,42 @@ export function destroys(op: AdminOp): string | null {
   }
 }
 
+/** Base d'un serveur SQL ; null : le compte de la connexion ne permet pas de le savoir. */
+export interface SqlDatabaseInfo {
+  name: string;
+  size: number | null;
+  tables: number | null;
+  system: boolean;
+}
+export interface SqlServerInfo {
+  version: string;
+  edition: string | null;
+  host: string | null;
+  /** En secondes. */
+  uptime: number | null;
+  connections: number | null;
+  maxConnections: number | null;
+}
+/** Requête en cours d'exécution sur le serveur. */
+export interface SqlSession {
+  id: string;
+  user: string;
+  database: string;
+  client: string;
+  status: string;
+  seconds: number;
+  query: string;
+}
+/** Table ou vue d'une base ; `rows` est l'estimation du moteur, sauf sous SQLite. */
+export interface SqlTableStats {
+  schema?: string;
+  name: string;
+  kind: 'table' | 'view';
+  rows: number | null;
+  size: number | null;
+  indexSize: number | null;
+}
+
 export interface DbUser {
   username: string;
   host?: string;

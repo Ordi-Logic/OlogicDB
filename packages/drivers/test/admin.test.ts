@@ -251,3 +251,77 @@ describe.runIf(IT)('administration mongodb', () => {
     expect(await adapter.listDatabases()).not.toContain(DB);
   });
 });
+
+const SLEEP: Partial<Record<Engine, string>> = { postgres: 'select pg_sleep(8)', mysql: 'select sleep(8)', mariadb: 'select sleep(8)', mssql: "waitfor delay '00:00:08'" };
+
+describe.each(sqlTargets)('vue d’ensemble $engine', ({ engine, config, db, schema }) => {
+  const server = engine !== 'sqlite';
+  const name = server ? 'ologic_overview' : db;
+  const reader = 'ologic_overview_u';
+  const adapter = createAdapter(config);
+  const host = engine === 'mysql' || engine === 'mariadb' ? '%' : undefined;
+
+  describe.runIf(!server || IT)('lecture', () => {
+    const clean = async () => {
+      if (!server) return;
+      await apply(adapter, '', { kind: 'dropDatabase', name }).catch(() => {});
+      await apply(adapter, name, { kind: 'dropUser', username: reader, host }).catch(() => {});
+    };
+    beforeAll(async () => {
+      await clean();
+      if (server) await apply(adapter, '', { kind: 'createDatabase', name });
+      await apply(adapter, name, { kind: 'createTable', schema, name: 'mesure', columns: [column('id', 'integer', { nullable: false, primaryKey: true })] });
+      await apply(adapter, name, { kind: 'createView', schema, name: 'mesure_vue', definition: 'select id from mesure' });
+      await adapter.insert({ database: name, schema, name: 'mesure' }, { values: { id: 1 } });
+    });
+    afterAll(clean);
+
+    it('liste les tables et les vues avec leurs tailles', async () => {
+      const found = await adapter.tableStats!(name);
+      const table = found.find((o) => o.name === 'mesure')!;
+      expect(table).toMatchObject({ kind: 'table', ...(schema ? { schema } : {}) });
+      // PostgreSQL et InnoDB n'ont qu'une estimation, absente ou en retard sur une table neuve.
+      if (engine === 'sqlite' || engine === 'mssql') expect(table.rows).toBe(1);
+      if (server) expect(table.size).toBeGreaterThan(0);
+      else expect(table.size).toBeNull();
+      expect(found.find((o) => o.name === 'mesure_vue')).toMatchObject({ kind: 'view', rows: null, size: null });
+    });
+
+    it.runIf(server)('décrit le serveur et ses bases', async () => {
+      const databases = await adapter.server!.databases();
+      const created = databases.find((d) => d.name === name)!;
+      expect(created).toMatchObject({ tables: 1, system: false });
+      expect(created.size).toBeGreaterThan(0);
+      expect(databases.some((d) => d.system)).toBe(true);
+      const info = await adapter.server!.info();
+      expect(info.version).toMatch(/^\d+\./);
+      expect(info.uptime).toBeGreaterThanOrEqual(0);
+      expect(info.connections).toBeGreaterThanOrEqual(1);
+      expect(info.maxConnections).toBeGreaterThan(1);
+    });
+
+    it.runIf(server)('reste lisible avec un compte sans droits particuliers', async () => {
+      await apply(adapter, name, { kind: 'createUser', username: reader, host, password: USER_PASSWORD });
+      // TLS : sans lui, MySQL 8 refuse la première authentification d'un compte neuf.
+      const tls = engine === 'mysql' ? { tls: true, tlsVerify: false } : {};
+      const limited = createAdapter({ ...config, ...tls, username: reader, password: USER_PASSWORD });
+      await expect(limited.server!.databases()).resolves.toBeInstanceOf(Array);
+      await expect(limited.server!.info()).resolves.toHaveProperty('version');
+      // SQL Server refuse la liste plutôt que de la tronquer : son message est montré tel quel.
+      if (engine === 'mssql') await expect(limited.server!.sessions()).rejects.toThrow(/permission/i);
+      else await expect(limited.server!.sessions()).resolves.toBeInstanceOf(Array);
+    });
+
+    it.runIf(server)('montre une requête en cours et l’interrompt', async () => {
+      const started = Date.now();
+      const running = adapter.runQuery(name, SLEEP[engine]!, { maxRows: 10 }).catch(() => {});
+      const find = async () => (await adapter.server!.sessions()).find((s) => /sleep|waitfor/i.test(s.query) && s.database === name);
+      const session = await expect.poll(find, { timeout: 5000 }).toBeTruthy().then(find);
+      expect(session).toMatchObject({ id: expect.stringMatching(/^\d+$/), user: expect.any(String) });
+      await adapter.server!.kill(session!.id);
+      await running;
+      expect(Date.now() - started).toBeLessThan(7000);
+      await expect(adapter.server!.kill('1; select 1')).rejects.toThrow('invalid_query');
+    });
+  });
+});

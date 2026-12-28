@@ -17,6 +17,7 @@ import { dataRoutes } from './data';
 import { mongoRoutes } from './mongo';
 import { mongoServerRoutes } from './mongoServer';
 import { queryRoutes } from './query';
+import { sqlServerRoutes } from './sqlServer';
 
 const publicConnection = ({ passwordEnc, readPasswordEnc, uriEnc: _, ...c }: StoredConnection, uri: string): Connection => ({
   ...c,
@@ -159,6 +160,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   dataRoutes(app, ctx, { authorized, open });
   mongoRoutes(app, ctx, { authorized, open });
   mongoServerRoutes(app, ctx, { authorized, open });
+  sqlServerRoutes(app, ctx, { authorized, open });
   queryRoutes(app, ctx, { authorized, open });
   assistantRoutes(app, ctx, { authorized, open });
   adminRoutes(app, ctx, { authorized, open });

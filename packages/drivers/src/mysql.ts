@@ -1,6 +1,6 @@
 import mysql from 'mysql2/promise';
 import { sqlBuilder } from './builder';
-import { cancellable, collector, queryTimeout, toTables } from './run';
+import { cancellable, collector, numberOrNull, queryTimeout, sessionId, toTables } from './run';
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { sqlAdmin } from './adminSql';
@@ -8,6 +8,7 @@ import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param 
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `\`${id.replaceAll('`', '``')}\``;
+const SYSTEM = ['information_schema', 'mysql', 'performance_schema', 'sys'];
 const BINARY = /blob|binary|^bit|geometry|point|polygon|linestring/i;
 
 const dialect: Dialect = {
@@ -170,6 +171,14 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     return session('', false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
+  /** MySQL garde les statistiques du catalogue 24 h en cache ; MariaDB n'a pas ce réglage. */
+  function fresh<T>(fn: (q: <R>(sql: string, params?: Param[]) => Promise<R[]>) => Promise<T>) {
+    return run(async (q) => {
+      if (config.engine === 'mysql') await q('set session information_schema_stats_expiry = 0');
+      return fn(q);
+    });
+  }
+
   const rawSession = <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => session(database, write, fn, true);
   const sql = { dialect, describe, session: rawSession, transaction: inTransaction(rawSession) };
 
@@ -220,6 +229,69 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
         await conn.end().catch(() => conn.destroy());
       }
     },
+
+    server: {
+      databases: () =>
+        fresh(async (q) =>
+          (await q<{ n: string; size: string | null; tables: string | null }>(
+            `select s.schema_name as n, sum(t.data_length + t.index_length) as size,
+                    sum(t.table_type not like '%VIEW') as tables
+               from information_schema.schemata s left join information_schema.tables t on t.table_schema = s.schema_name
+              group by s.schema_name order by 1`,
+          )).map((d) => ({ name: d.n, size: Number(d.size ?? 0), tables: Number(d.tables ?? 0), system: SYSTEM.includes(d.n) })),
+        ),
+
+      info: () =>
+        run(async (q) => {
+          const [r] = await q<{ version: string; edition: string; host: string; max: number }>(
+            'select version() as version, @@version_comment as edition, @@hostname as host, @@max_connections as max',
+          );
+          const status = await q<{ Variable_name: string; Value: string }>(
+            "show global status where variable_name in ('Uptime', 'Threads_connected')",
+          );
+          const value = (name: string) => numberOrNull(status.find((s) => s.Variable_name === name)?.Value);
+          return {
+            version: r!.version, edition: r!.edition, host: r!.host,
+            uptime: value('Uptime'), connections: value('Threads_connected'), maxConnections: Number(r!.max),
+          };
+        }),
+
+      sessions: () =>
+        run(async (q) =>
+          (await q<{ id: number; u: string; d: string | null; client: string | null; status: string; seconds: number; query: string | null }>(
+            `select id as id, user as u, db as d, host as client, concat_ws(', ', command, nullif(state, '')) as status,
+                    time as seconds, info as query
+               from information_schema.processlist
+              where command not in ('Sleep', 'Daemon') and id <> connection_id() order by time desc`,
+          )).map((r) => ({
+            id: String(r.id), user: String(r.u), database: r.d ?? '', client: r.client ?? '',
+            status: String(r.status), seconds: Number(r.seconds), query: r.query ?? '',
+          })),
+        ),
+
+      async kill(id) {
+        const thread = sessionId(id);
+        await run((q) => q(`kill query ${thread}`));
+      },
+    },
+
+    tableStats: (database) =>
+      fresh(async (q) =>
+        (await q<{ n: string; view: number; r: number | null; size: number | null; ix: number | null }>(
+          `select table_name as n, table_type like '%VIEW' as view, table_rows as r, data_length as size, index_length as ix
+             from information_schema.tables where table_schema = ? order by 1`,
+          [database],
+        )).map((o) => {
+          const view = Number(o.view) === 1;
+          return {
+            name: o.n,
+            kind: view ? 'view' as const : 'table' as const,
+            rows: view ? null : numberOrNull(o.r),
+            size: view ? null : numberOrNull(o.size),
+            indexSize: view ? null : numberOrNull(o.ix),
+          };
+        }),
+      ),
 
     listColumns: (database) =>
       run(async (q) =>

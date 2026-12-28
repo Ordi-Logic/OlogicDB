@@ -19,6 +19,8 @@ import { ServerPage } from './mongo/ServerPage';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
 import { QueryTab } from './QueryTab';
+import { DatabasePage as SqlDatabasePage } from './sql/DatabasePage';
+import { ServerPage as SqlServerPage } from './sql/ServerPage';
 import { Tree, type DatabaseTarget, type ObjectSection, type ObjectTarget, type Tool } from './Tree';
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
@@ -136,6 +138,8 @@ export function Shell({ user }: { user: User }) {
   const severalDatabases = new Set(visible.filter((x) => x.kind === 'object').map((x) => JSON.stringify([x.connectionId, x.target.database]))).size > 1;
   const tabTitle = (tab: Tab) => (tab.kind === 'object' && severalDatabases ? `${tab.title} · ${tab.target.database}` : tab.title);
   const canQuery = (id: string) => !!connections.data?.find((c) => c.id === id)?.canQuery;
+  const toolsFor = (id: string): Tool[] =>
+    (['query', 'builder', 'admin'] as const).filter((tool) => (tool === 'query' ? canQuery(id) : tool === 'builder' || user.role !== 'reader'));
 
   return (
     <div className="shell" style={{ gridTemplateColumns: collapsed ? '48px 0 minmax(0, 1fr)' : `${width}px 5px minmax(0, 1fr)` }}>
@@ -249,7 +253,15 @@ export function Shell({ user }: { user: User }) {
             {tab.kind === 'object' && (
               <ObjectPage target={tab.target} userId={user.id} section={tab.section} onSection={(section) => setSection(tab.id, section)} onOpen={openObject} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
             )}
-            {tab.kind === 'server' && (
+            {tab.kind === 'server' && tab.target.engine !== 'mongodb' && (
+              <SqlServerPage
+                target={tab.target}
+                isAdmin={user.role === 'admin'}
+                onOpen={(database) => openPage({ ...tab.target, database })}
+                onChanged={(database, op) => changed(tab.connectionId, database, op)}
+              />
+            )}
+            {tab.kind === 'server' && tab.target.engine === 'mongodb' && (
               <ServerPage
                 target={tab.target}
                 isAdmin={user.role === 'admin'}
@@ -259,7 +271,17 @@ export function Shell({ user }: { user: User }) {
                 onChanged={(database, op) => changed(tab.connectionId, database, op)}
               />
             )}
-            {tab.kind === 'database' && (
+            {tab.kind === 'database' && tab.target.engine !== 'mongodb' && (
+              <SqlDatabasePage
+                target={tab.target}
+                tools={toolsFor(tab.connectionId)}
+                canWrite={user.role !== 'reader'}
+                onTool={(tool) => openTool(tool, tab.target)}
+                onOpen={openObject}
+                onChanged={(op) => changed(tab.connectionId, tab.target.database, op)}
+              />
+            )}
+            {tab.kind === 'database' && tab.target.engine === 'mongodb' && (
               <DatabasePage
                 target={tab.target}
                 userId={user.id}

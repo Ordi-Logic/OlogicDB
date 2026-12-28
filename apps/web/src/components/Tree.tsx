@@ -45,13 +45,15 @@ interface NodeProps {
   /** Absent pour une feuille. Monté seulement à l'ouverture, ce qui charge à la demande. */
   children?: () => ReactNode;
   onSelect?: () => void;
+  /** Le clic sur le nom déplie aussi le nœud, sans jamais le replier. */
+  expandOnSelect?: boolean;
   selectLabel?: string;
   actions?: ReactNode;
   /** Dépliage mémorisé par l'appelant. */
   expanded?: [boolean, (open: boolean) => void];
 }
 
-function Node({ icon, label, hint, children, onSelect, selectLabel, actions, expanded }: NodeProps) {
+function Node({ icon, label, hint, children, onSelect, expandOnSelect, selectLabel, actions, expanded }: NodeProps) {
   const { t } = useTranslation();
   const local = useState(false);
   const [open, setOpen] = expanded ?? local;
@@ -68,7 +70,11 @@ function Node({ icon, label, hint, children, onSelect, selectLabel, actions, exp
         <button
           className="node-label"
           title={selectLabel ?? label}
-          onClick={() => (onSelect ? onSelect() : setOpen(!open))}
+          onClick={() => {
+            if (!onSelect) return setOpen(!open);
+            if (expandOnSelect) setOpen(true);
+            onSelect();
+          }}
         >
           <Icon name={icon} />
           <span>{label}</span>
@@ -119,7 +125,7 @@ interface TreeProps {
   active: ActiveObject | null;
   onOpen: (o: ObjectTarget, section?: ObjectSection) => void;
   onTool: (tool: Tool, target: DatabaseTarget) => void;
-  /** MongoDB : liste des bases (`database` vide) ou des collections d'une base. */
+  /** Page du serveur (`database` vide) ou d'une base. */
   onPage: (target: DatabaseTarget) => void;
   /** L'utilisateur peut modifier la structure. */
   canWrite: boolean;
@@ -165,14 +171,9 @@ export function Tree({ connections, userId, active, onOpen, onTool, onPage, canW
           label={c.name}
           hint={c.engine}
           expanded={[!!opened[c.id], (open) => setOpened((current) => ({ ...current, [c.id]: open }))]}
-          onSelect={
-            c.engine === 'mongodb'
-              ? () => {
-                  setOpened((current) => ({ ...current, [c.id]: true }));
-                  onPage({ connectionId: c.id, connectionName: c.name, engine: c.engine, database: '' });
-                }
-              : undefined
-          }
+          // SQLite n'a pas de serveur : sa connexion mène à la page de son unique base.
+          onSelect={() => onPage({ connectionId: c.id, connectionName: c.name, engine: c.engine, database: c.engine === 'sqlite' ? 'main' : '' })}
+          expandOnSelect
         >
           {() => c.engine === 'mongodb' ? (
             <MongoTree connection={c} userId={userId} active={active} onOpen={onOpen} onTool={onTool} onPage={onPage} tools={toolsFor(c)} />
@@ -185,6 +186,8 @@ export function Tree({ connections, userId, active, onOpen, onTool, onPage, canW
                   key={database}
                   icon="database"
                   label={database}
+                  onSelect={() => onPage({ connectionId: c.id, connectionName: c.name, engine: c.engine, database })}
+                  expandOnSelect
                   actions={toolsFor(c).map((tool) => (
                       <button
                         key={tool}

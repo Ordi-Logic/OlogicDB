@@ -2,6 +2,14 @@ import type { TableColumns } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { DataError, TIMEOUT_MS, type ConnectionConfig, type RawSet, type RawValue } from './types';
 
+/** Valeur d'un catalogue en nombre ; les grands entiers arrivent en texte. */
+export const numberOrNull = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
+/** Identifiant de session : il est recopié dans une instruction, donc entier et rien d'autre. */
+export function sessionId(id: string): number {
+  if (!/^\d{1,10}$/.test(id)) throw new DataError('invalid_query');
+  return Number(id);
+}
+
 export const queryTimeout = (config: ConnectionConfig) => config.timeoutMs ?? TIMEOUT_MS;
 
 /** Accumule au plus `maxRows` lignes ; les suivantes sont lues puis abandonnées. */
