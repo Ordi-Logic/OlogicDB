@@ -222,3 +222,21 @@ export type MongoAccountOp =
   /** `privileges` : tableau en Extended JSON. */
   | { kind: 'createRole' | 'updateRole'; db: string; role: string; roles: MongoRoleRef[]; privileges: string }
   | { kind: 'dropRole'; db: string; role: string };
+
+export const TRASH_DAYS_MAX = 20_000;
+export interface MongoTrash {
+  /** Faux : vue, série temporelle, GridFS ou collection système. */
+  eligible: boolean;
+  /** Rétention en jours (0 : illimitée) ; null : corbeille désactivée. */
+  days: number | null;
+  total: number;
+  /** `document` : Extended JSON ; `key` désigne l'entrée de la corbeille. */
+  entries: { key: { _id: string }; deletedAt: string; document: string }[];
+}
+
+export interface MongoRestoreReport {
+  collections: number;
+  /** Documents restaurés, et ceux que le serveur a refusés. */
+  restored: number;
+  failed: number;
+}

@@ -21,7 +21,7 @@ export interface ObjectTarget {
 }
 
 /** `structure` : moteurs SQL ; `aggregate`, `index` et `info` : MongoDB. */
-export type ObjectSection = 'files' | 'data' | 'structure' | 'aggregate' | 'index' | 'schema' | 'validation' | 'info';
+export type ObjectSection = 'files' | 'data' | 'structure' | 'aggregate' | 'index' | 'schema' | 'validation' | 'trash' | 'info';
 
 export interface DatabaseTarget {
   connectionId: string;

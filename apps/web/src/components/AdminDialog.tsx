@@ -356,6 +356,7 @@ export function AdminDialog({ context, request, onClose, onDone }: {
         </Field>
       )}
 
+      {documents && (kind === 'dropTable' || kind === 'truncateTable') && <p className="muted">{t('mongo.trash.bypass')}</p>}
       {statements && (
         <>
           <p className="muted">{statements.length ? t('admin.previewHelp') : t('admin.nothing')}</p>

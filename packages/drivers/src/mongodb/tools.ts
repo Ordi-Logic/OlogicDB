@@ -6,7 +6,7 @@ import { DataError, type ConnectionConfig, type DocumentAccess, type DocumentUse
 import { toDocument } from './admin';
 import { connect, dedicated, type Run } from './client';
 import { parse, stringify } from './ejson';
-import { removeChunks } from './gridfs';
+import { discard } from './trash';
 import { fieldPath, identifiers, order, parseFilter } from './tree';
 
 const SAMPLES = 5;
@@ -121,10 +121,7 @@ export function mongoTools(run: Run, config: ConnectionConfig, timeoutMs: number
           // Le filtre est répété : un document qui n'y répond plus est laissé.
           const target = both({ _id: { $in: ids } }, filter as Document);
           if (plan) done += (await collection.updateMany(target, plan.update)).matchedCount;
-          else {
-            done += (await collection.deleteMany(target)).deletedCount;
-            await removeChunks(c.db(database), name, ids);
-          }
+          else done += await discard(c.db(database), name, target, ids);
           ids = [];
           progress(done);
         };

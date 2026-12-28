@@ -1,14 +1,22 @@
+import { createWriteStream, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { Binary, Decimal128, Double, Int32, Long, MongoClient, ObjectId } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { groupCollections, sortCollections, type BulkChange, type CollectionOptions } from '@ologicdb/shared/model';
-import { closeMongoClients, createAdapter, type Adapter, type ConnectionConfig } from '../src';
+import { closeMongoClients, createAdapter, mongoToolsVersion, type Adapter, type ConnectionConfig } from '../src';
+import { toolUri } from '../src/mongodb/backup';
 import { parse, stringify } from '../src/mongodb/ejson';
 
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'Test_pass_123';
 const base = { engine: 'mongodb' as const, host: '127.0.0.1', username: '', password: '', database: '', file: '', tls: false, tlsVerify: true, srv: false };
 const DB = 'ologic_module';
+/** Dossier de mongodump et mongorestore ; sinon, ceux du PATH. Sans eux, la sauvegarde n'est pas testée. */
+const TOOLS = process.env.OLOGICDB_MONGO_TOOLS;
+const VERSION = IT ? await mongoToolsVersion(TOOLS) : null;
 
 const typed = () => ({
   _id: new ObjectId('65a000000000000000000001'),
@@ -35,6 +43,19 @@ describe('extended JSON', () => {
   it('refuse d’arrondir un entier écrit sans enveloppe', () => {
     expect(() => parse('{"n": 9007199254740993}')).toThrow('$numberLong');
     expect(parse('{"s": "9007199254740993", "r": 1e300}')).toBeTruthy();
+  });
+});
+
+describe('URI passée aux outils', () => {
+  it('encode les identifiants et retire la base du chemin', () => {
+    expect(toolUri({ ...base, username: 'a@b', password: 'p:/?#', database: 'admin', port: 27017 })).toBe(
+      'mongodb://a%40b:p%3A%2F%3F%23@127.0.0.1:27017/?authSource=admin&directConnection=true',
+    );
+    expect(toolUri({ ...base, uri: 'mongodb://u:s%40cret@h1,h2/appli?tls=true' })).toBe('mongodb://u:s%40cret@h1,h2/?tls=true&authSource=appli');
+    // Le compte de lecture remplace les identifiants de l'URI.
+    expect(toolUri({ ...base, uri: 'mongodb+srv://u:x@c.example.net/?authSource=admin', username: 'lecteur', password: 'y' })).toBe(
+      'mongodb+srv://lecteur:y@c.example.net/?authSource=admin',
+    );
   });
 });
 
@@ -398,6 +419,147 @@ describe.runIf(IT).each(targets)('mongodb, $name', ({ config, url }) => {
     expect(await chunks.countDocuments()).toBe(2);
     expect(await adapter.documents!.removeFiles(seau, [all[1]!.key])).toBe(1);
     expect(await chunks.countDocuments()).toBe(1);
+  });
+
+  describe('corbeille', () => {
+    const notes = { database: DB, name: 'notes' };
+    const stored = () => client.db(DB).collection<{ _id: number }>('notes');
+    const bin = () => client.db(DB).collection('_trash_notes');
+    const page = () => adapter.documents!.trash(notes, { offset: 0, limit: 50 });
+    const key = (id: number) => ({ _id: `{"v":{"$numberInt":"${id}"}}` });
+    const user = { admin: false, write: true };
+
+    beforeAll(async () => {
+      await stored().insertMany([1, 2, 3, 4, 5, 6].map((n) => ({ _id: new Int32(n) as unknown as number, big: Long.fromString('9007199254740993'), real: new Double(5) })));
+    });
+
+    it('ne garde rien tant qu’elle n’est pas activée', async () => {
+      expect(await page()).toEqual({ eligible: true, days: null, total: 0, entries: [] });
+      await adapter.remove(notes, key(6));
+      expect((await page()).total).toBe(0);
+    });
+
+    it('reçoit les trois sortes de suppression, types intacts', async () => {
+      await adapter.documents!.configureTrash(notes, 0);
+      await adapter.remove(notes, key(1));
+      expect(await adapter.documents!.removeMany(notes, [key(2), key(3)])).toBe(2);
+      const done = await adapter.documents!.batch(notes, { filter: '{"_id": {"$gte": 4}}' }, undefined, user, { signal: new AbortController().signal, progress: () => {} });
+      expect(done).toBe(2);
+      expect(await stored().countDocuments()).toBe(0);
+
+      const { days, total, entries } = await page();
+      expect([days, total]).toEqual([0, 5]);
+      expect(entries.every((e) => e.document.includes('"9007199254740993"') && e.document.includes('"$numberDouble": "5.0"'))).toBe(true);
+      await expect(adapter.remove(notes, key(1))).rejects.toMatchObject({ code: 'row_not_found' });
+      expect((await page()).total).toBe(5);
+    });
+
+    it('restaure sans écraser un _id repris', async () => {
+      await stored().insertOne({ _id: 1 });
+      const entries = (await page()).entries.filter((e) => /"_id": [12],/.test(e.document));
+      expect(await adapter.documents!.restoreTrash(notes, entries.map((e) => e.key))).toEqual({ restored: 1, skipped: 1 });
+      expect(await stored().findOne({ _id: 1 })).toEqual({ _id: 1 });
+      const back = await stored().findOne({ _id: 2 }, { promoteValues: false });
+      expect([(back as unknown as { big: Long }).big.toString(), (back as unknown as { real: { _bsontype: string } }).real._bsontype]).toEqual(['9007199254740993', 'Double']);
+      expect((await page()).total).toBe(4);
+    });
+
+    it('purge une entrée puis se vide', async () => {
+      const [first] = (await page()).entries;
+      expect(await adapter.documents!.purgeTrash(notes, [first!.key])).toBe(1);
+      expect(await adapter.documents!.purgeTrash(notes)).toBe(3);
+      expect((await page()).total).toBe(0);
+    });
+
+    it('règle la rétention par un index TTL', async () => {
+      const ttl = async () => (await bin().indexes()).find((i) => i.name === 'trash_retention')?.expireAfterSeconds;
+      await adapter.documents!.configureTrash(notes, 7);
+      expect(await ttl()).toBe(7 * 86_400);
+      await adapter.documents!.configureTrash(notes, 30);
+      expect(await ttl()).toBe(30 * 86_400);
+      await adapter.documents!.configureTrash(notes, 0);
+      expect(await ttl()).toBeUndefined();
+    });
+
+    it('suit la collection renommée', async () => {
+      await stored().insertOne({ _id: 9 });
+      await adapter.remove(notes, key(9));
+      await (await adapter.planAdmin(DB, { kind: 'renameTable', name: 'notes', to: 'carnet' })).execute();
+      const moved = await adapter.documents!.trash({ database: DB, name: 'carnet' }, { offset: 0, limit: 10 });
+      expect([moved.days, moved.total]).toEqual([0, 1]);
+      expect((await page()).days).toBeNull();
+    });
+
+    it('n’est pas proposée aux vues, séries temporelles et GridFS', async () => {
+      for (const name of ['v1', 'mesures', 'photos.files', 'config', '_trash_notes']) {
+        expect((await adapter.documents!.trash({ database: DB, name }, { offset: 0, limit: 10 })).eligible).toBe(false);
+        await expect(adapter.documents!.configureTrash({ database: DB, name }, 0)).rejects.toMatchObject({ code: 'unsupported_operation' });
+      }
+    });
+  });
+
+  describe.skipIf(!VERSION)('sauvegarde et restauration', () => {
+    const SOURCE = 'ologic_dump';
+    const COPY = 'ologic_copie';
+    const dir = mkdtempSync(path.join(tmpdir(), 'ologicdb-dump-'));
+    const archive = path.join(dir, 'archive');
+    const dump = async (gzip: boolean) =>
+      pipeline(await adapter.documents!.dump(SOURCE, { gzip, tools: TOOLS }), createWriteStream(archive));
+    const restore = (database: string, replace = false) => adapter.documents!.restore(database, archive, { replace, tools: TOOLS });
+
+    beforeAll(async () => {
+      await Promise.all([SOURCE, COPY].map((name) => client.db(name).dropDatabase()));
+      const db = client.db(SOURCE);
+      await db.collection<ReturnType<typeof typed>>('types').insertOne(typed());
+      await db.collection('types').createIndex({ date: 1 }, { name: 'par_date', expireAfterSeconds: 3_000_000_000 % 2 ** 31 });
+      await db.command({ create: 'vue', viewOn: 'types', pipeline: [{ $project: { big: 1 } }] });
+      await db.createCollection('releves', { timeseries: { timeField: 't', metaField: 'm' } });
+      await db.collection('releves').insertMany([1, 2, 3].map((n) => ({ t: new Date(Date.UTC(2026, 0, n)), m: 'a', n })));
+    });
+    afterAll(async () => {
+      rmSync(dir, { recursive: true, force: true });
+      await Promise.all([SOURCE, COPY].map((name) => client.db(name).dropDatabase()));
+    });
+
+    it.each([false, true])('restaure vers une autre base, gzip : %s', async (gzip) => {
+      await client.db(COPY).dropDatabase();
+      await dump(gzip);
+      expect(await restore(COPY)).toEqual({ collections: 3, restored: expect.any(Number), failed: 0 });
+      const db = client.db(COPY);
+      const read = async (name: string) => stringify(await db.collection(name).findOne({}, { promoteValues: false }));
+      expect(await read('types')).toBe(stringify(typed()));
+      expect((await db.collection('types').indexes()).map((i) => i.name)).toContain('par_date');
+      expect(await db.collection('vue').findOne()).toHaveProperty('big');
+      const list = await db.listCollections().toArray();
+      expect(list.find((c) => c.name === 'releves')!.type).toBe('timeseries');
+      expect(await db.collection('releves').countDocuments()).toBe(3);
+      // La source n'a pas bougé.
+      expect(await client.db(SOURCE).collection('releves').countDocuments()).toBe(3);
+    });
+
+    it('refuse d’écraser sans remplacement explicite', async () => {
+      await client.db(COPY).collection('types').deleteMany({});
+      await client.db(COPY).collection('autre').insertOne({});
+      await expect(restore(COPY)).rejects.toMatchObject({ code: 'restore_conflict', detail: 'releves, types, vue' });
+      expect(await client.db(COPY).collection('types').countDocuments()).toBe(0);
+      expect((await restore(COPY, true)).failed).toBe(0);
+      expect(await client.db(COPY).collection('types').countDocuments()).toBe(1);
+      expect(await client.db(COPY).collection('releves').countDocuments()).toBe(3);
+      // Ce que l'archive ne contient pas reste.
+      expect(await client.db(COPY).collection('autre').countDocuments()).toBe(1);
+    });
+
+    it('refuse un fichier qui n’est pas une archive', async () => {
+      writeFileSync(archive, 'pas une archive');
+      await expect(restore(COPY)).rejects.toMatchObject({ code: 'invalid_archive' });
+    });
+
+    it('donne une erreur, sans secret, quand l’outil échoue', async () => {
+      const broken = createAdapter({ ...config, username: 'inconnu', password: 'secret-à-taire' });
+      const failure = await broken.documents!.dump(SOURCE, { gzip: false, tools: TOOLS }).catch((err: { code: string; detail: string }) => err);
+      expect(failure).toMatchObject({ code: 'tool_failed' });
+      expect((failure as { detail: string }).detail).not.toContain('secret');
+    });
   });
 
   it('importe un grand entier de CSV en Long', async () => {

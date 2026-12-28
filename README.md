@@ -25,9 +25,9 @@ Disponible :
 
 | Rôle | Droits sur les connexions attribuées |
 |---|---|
-| Lecteur | consulter, exporter, utiliser le constructeur, agréger sans écrire (MongoDB) ; saisir des requêtes seulement avec un compte en lecture seule |
+| Lecteur | consulter, exporter, utiliser le constructeur, agréger sans écrire et sauvegarder une base (MongoDB) ; saisir des requêtes seulement avec un compte en lecture seule |
 | Éditeur | en plus, ajouter, modifier, supprimer et importer des données, modifier la structure (tables, colonnes, index, vues), saisir des requêtes |
-| Administrateur | tout, sur toutes les connexions, plus la création et la suppression de bases, les comptes des bases, les utilisateurs d'OlogicDB et le journal |
+| Administrateur | tout, sur toutes les connexions, plus la création et la suppression de bases, les comptes des bases, la restauration d'une base (MongoDB), les utilisateurs d'OlogicDB et le journal |
 
 Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base elle-même, donnez à la connexion un compte aux droits limités.
 
@@ -84,6 +84,8 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **Validation** : règle `$jsonSchema` en lignes ou en JSON, proposée d'après un échantillon et testée sur les documents existants avant d'être enregistrée.
 - **Collections** plafonnées, séries temporelles et buckets GridFS à la création ; compactage (un jeu de répliques peut le refuser sur son primaire).
 - **GridFS** : envoi (glisser-déposer), recherche, téléchargement, nom et métadonnées, suppression, morceaux orphelins de plus d'une heure. Aperçu des images, PDF, sons, vidéos et textes jusqu'à 2 Mo ; HTML et SVG ne sont montrés que comme du texte.
+- **Corbeille** (par collection, à activer dans son onglet **Corbeille**) : les documents supprimés depuis les écrans (un par un, en sélection ou par filtre) sont copiés dans `_trash_<collection>` avant d'être supprimés. Rétention en jours (0 : illimitée), appliquée par un index TTL ; réglages dans `_trash_config`. Restauration sans jamais écraser un `_id` repris, purge, vidage. **N'y passent pas** : vider ou supprimer la collection, les suppressions de l'éditeur de requêtes ou d'un autre programme, et les fichiers GridFS. Pas de corbeille pour les vues et les séries temporelles. Avec la corbeille, les suppressions sont plus lentes, et un document proche de 16 Mo ne peut pas être copié, donc pas supprimé.
+- **Sauvegarde et restauration** (page d'une base) : archive `mongodump --archive`, gzip au choix, par les outils officiels. Sauvegarde ouverte aux lecteurs ; restauration réservée aux administrateurs, vers la même base ou une autre, refusée si une collection existe déjà sauf remplacement explicite (les collections de l'archive sont alors supprimées, les autres restent). L'archive doit contenir une seule base ; `admin`, `local` et `config` sont exclues. La sauvegarde n'est pas un instantané : ce qui est écrit pendant qu'elle se fait peut n'y figurer qu'en partie. L'image Docker contient les outils ; ailleurs, installez les [MongoDB Database Tools](https://www.mongodb.com/docs/database-tools/) sur le serveur OlogicDB (PATH ou `OLOGICDB_MONGO_TOOLS`), sans quoi ces boutons n'apparaissent pas.
 - **Serveur** (administrateurs) : état en temps réel, opérations en cours et leur arrêt, comptes, rôles et privilèges, console `runCommand`.
 - Un document de plus d'un million de caractères est abrégé et ne peut pas être modifié.
 - **Compte aux droits limités** à certaines collections : MongoDB ne donne que leurs noms, les vues restent alors à la racine.
@@ -156,6 +158,7 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 | `npm run typecheck`, `npm run lint` | contrôles statiques |
 | `npm test` | tests sans serveur externe (SQLite) |
 | `npm run test:db:up` puis `npm run test:integration` | les six moteurs (MongoDB seul et en jeu de répliques), OpenLDAP et Dex, dans des conteneurs jetables (prévoir 3 Go de mémoire libre) |
+| `OLOGICDB_MONGO_TOOLS=/dossier` devant ces tests | où trouver `mongodump` et `mongorestore` s'ils ne sont pas dans le PATH ; sans eux, les tests de sauvegarde sont sautés |
 | `npm run test:db:down` | supprime ces conteneurs |
 | `npm run test:e2e` | parcours dans Chromium (`npx playwright install chromium` au préalable) |
 | `npm run test:e2e:integration` | idem, avec MongoDB, LDAP et SSO (conteneurs de test démarrés) |
@@ -172,6 +175,7 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 | `OLOGICDB_SQLITE_DIRS` | `<data>/sqlite` | dossiers dont les fichiers SQLite peuvent être ouverts |
 | `OLOGICDB_SECURE_COOKIE` | désactivé | `1` : cookie réservé à HTTPS |
 | `OLOGICDB_TRUST_PROXY` | désactivé | `1` : faire confiance aux en-têtes du proxy |
+| `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore` |
 | `OLOGICDB_SETUP_TOKEN` | aléatoire | jeton d'installation imposé |
 
 **Sauvegarde** : conservez le dossier de données. Sans la clé maître, les mots de passe des connexions sont perdus.

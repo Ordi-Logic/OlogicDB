@@ -244,6 +244,7 @@ export function Shell({ user }: { user: User }) {
                 target={tab.target}
                 userId={user.id}
                 canWrite={user.role !== 'reader'}
+                isAdmin={user.role === 'admin'}
                 onOpen={openObject}
                 onChanged={(op) => changed(tab.connectionId, tab.target.database, op)}
               />

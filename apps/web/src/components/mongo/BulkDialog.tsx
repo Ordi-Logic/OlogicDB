@@ -13,9 +13,11 @@ const WITH_TARGET: BulkOp[] = ['rename', 'copy'];
 export type BulkTarget = { filter?: string; keys?: ({ _id: string } | null)[] };
 
 /** Modification ou suppression en lot : aperçu, puis tâche de fond suivie jusqu'à la fin. */
-export function BulkDialog({ url, object, name, remove, selection, fields, onClose, onDone }: {
+export function BulkDialog({ url, object, name, remove, selection, fields, trashed, onClose, onDone }: {
   url: string; object: object; name: string; remove: boolean; selection: BulkTarget; fields: MongoField[];
   onClose: () => void; onDone: () => void;
+  /** Les documents supprimés iront dans la corbeille. */
+  trashed?: boolean;
 }) {
   const { t } = useTranslation();
   const [change, setChange] = useState<BulkChange>({ op: 'set', field: '', type: 'string', value: '' });
@@ -68,6 +70,7 @@ export function BulkDialog({ url, object, name, remove, selection, fields, onClo
         else if (ready && !jobId) start.mutate();
       }}
     >
+      {remove && trashed && <p className="muted">{t('mongo.trash.moved')}</p>}
       {!remove && !jobId && (
         <>
           <Field label={t('mongo.operation')}>

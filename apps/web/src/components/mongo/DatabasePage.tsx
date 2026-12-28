@@ -1,10 +1,11 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { isSystemCollection, MONGO_STATS_MAX, sortCollections, type AdminKind, type AdminOp, type MongoCollectionStats, type MongoStats } from '@ologicdb/shared/model';
+import { isSystemCollection, MONGO_STATS_MAX, SYSTEM_DATABASES, sortCollections, type AdminKind, type AdminOp, type MongoCollectionStats, type MongoStats } from '@ologicdb/shared/model';
 import { api } from '../../api';
 import { useStored } from '../../useStored';
 import { AdminDialog } from '../AdminDialog';
+import { BackupPanel } from './BackupPanel';
 import { params, type DatabaseTarget, type ObjectTarget } from '../Tree';
 import { ErrorMessage } from '../ui';
 import { bytes } from './format';
@@ -55,11 +56,12 @@ interface Props {
   target: DatabaseTarget;
   userId: string;
   canWrite: boolean;
+  isAdmin: boolean;
   onOpen: (o: ObjectTarget) => void;
   onChanged: (op: AdminOp) => void;
 }
 
-export function DatabasePage({ target, userId, canWrite, onOpen, onChanged }: Props) {
+export function DatabasePage({ target, userId, canWrite, isAdmin, onOpen, onChanged }: Props) {
   const { t } = useTranslation();
   const [creating, setCreating] = useState<AdminKind | null>(null);
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'name', desc: false });
@@ -99,6 +101,7 @@ export function DatabasePage({ target, userId, canWrite, onOpen, onChanged }: Pr
           <button onClick={() => setCreating('createView')} disabled={!all.length}>{t('admin.newView')}</button>
         </div>
       )}
+      {!SYSTEM_DATABASES.includes(target.database) && <BackupPanel target={target} isAdmin={isAdmin} />}
       {creating && (
         <AdminDialog
           context={target}

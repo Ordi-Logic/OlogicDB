@@ -6,7 +6,7 @@ const IDLE_MS = 5 * 60_000;
 
 export type Run = <T>(fn: (client: MongoClient) => Promise<T>) => Promise<T>;
 
-function target(config: ConnectionConfig): { url: string; options: MongoClientOptions } {
+export function target(config: ConnectionConfig): { url: string; options: MongoClientOptions } {
   const timeouts = {
     serverSelectionTimeoutMS: TIMEOUT_MS,
     connectTimeoutMS: TIMEOUT_MS,

@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import type { AdminOp, MongoAccount, MongoAccountOp, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { AdminOp, MongoAccount, MongoAccountOp, MongoTrash, MongoRestoreReport, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -143,6 +143,18 @@ export interface DocumentAccess {
   /** `$set` ou `$unset` d'un champ sur des documents désignés par leur clé ; retourne le nombre trouvé. */
   modify(ref: ObjectRef, keys: Values[], change: { set?: { path: string; value: string }; unset?: string }): Promise<number>;
   removeMany(ref: ObjectRef, keys: Values[]): Promise<number>;
+  /** Corbeille d'une collection : réglage et documents supprimés, du plus récent au plus ancien. */
+  trash(ref: ObjectRef, page: { offset: number; limit: number }): Promise<MongoTrash>;
+  /** Rétention en jours (0 : illimitée) ; null désactive sans vider. */
+  configureTrash(ref: ObjectRef, days: number | null): Promise<void>;
+  /** Un document dont l'`_id` est repris n'est pas restauré. */
+  restoreTrash(ref: ObjectRef, keys: Values[]): Promise<{ restored: number; skipped: number }>;
+  /** Sans `keys` : toute la corbeille. */
+  purgeTrash(ref: ObjectRef, keys?: Values[]): Promise<number>;
+  /** Archive `mongodump` d'une base. `tools` : dossier des outils, sinon ceux du PATH. */
+  dump(database: string, options: { gzip: boolean; tools?: string }): Promise<Readable>;
+  /** Sans `replace`, refusée si une collection de l'archive existe déjà. */
+  restore(database: string, file: string, options: { replace: boolean; tools?: string }): Promise<MongoRestoreReport>;
   /** Tous les documents filtrés, un par un, en Extended JSON compact. */
   stream(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, user: DocumentUser): AsyncGenerator<string>;
   /** Ce qu'une opération en lot toucherait. */
@@ -190,7 +202,7 @@ export const TIMEOUT_MS = 10_000;
 
 export class NotFoundError extends Error {}
 
-export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled' | 'unsupported_operation' | 'invalid_import';
+export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled' | 'unsupported_operation' | 'invalid_import' | 'restore_conflict' | 'invalid_archive' | 'tool_failed';
 export class DataError extends Error {
   constructor(public code: DataErrorCode, public detail?: string) {
     super(code);

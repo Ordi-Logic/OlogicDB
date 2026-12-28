@@ -4,9 +4,9 @@ import type { Collection, Document, MongoClient } from 'mongodb';
 import type { Filter, Values } from '@ologicdb/shared';
 import { DataError, type DataAccess, type RawPage } from '../types';
 import type { Run } from './client';
-import { removeChunks } from './gridfs';
 import { cellValue, parseDocument, parseValue, stringify } from './ejson';
 import { inferColumns } from './index';
+import { discard } from './trash';
 
 /** Conserve les types BSON d'origine (Int32, Double, Long…) au lieu de les convertir en nombres JavaScript. */
 const KEEP_TYPES = { promoteValues: false };
@@ -141,9 +141,8 @@ export function mongoData(run: Run, timeoutMs: number): DataAccess {
     remove: ({ database, name }, key) =>
       run(async (c) => {
         const filter = parseKey(key);
-        const result = await c.db(database).collection(name).deleteOne(filter, options);
-        if (result.deletedCount !== 1) throw new DataError('row_not_found');
-        await removeChunks(c.db(database), name, [(filter._id as { $eq: unknown }).$eq]);
+        const deleted = await discard(c.db(database), name, filter, [(filter._id as { $eq: unknown }).$eq], options);
+        if (!deleted) throw new DataError('row_not_found');
       }),
   };
 }

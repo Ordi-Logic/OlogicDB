@@ -2,12 +2,14 @@ import type { Document } from 'mongodb';
 import type { ColumnInfo } from '@ologicdb/shared';
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig } from '../types';
 import { mongoAdmin } from './admin';
+import { mongoBackup } from './backup';
 import { dedicated, pooled } from './client';
 import { mongoData } from './data';
 import { mongoGridfs } from './gridfs';
 import { mongoQuery } from './query';
 import { mongoServer } from './server';
 import { mongoTools } from './tools';
+import { mongoTrash } from './trash';
 import { mongoTree } from './tree';
 
 const SAMPLE = 100;
@@ -26,6 +28,8 @@ export function mongodb(config: ConnectionConfig): Adapter {
       ...mongoTools(run, config, config.timeoutMs ?? TIMEOUT_MS),
       ...mongoGridfs(run, config, config.timeoutMs ?? TIMEOUT_MS),
       ...mongoServer(run),
+      ...mongoBackup(run, config),
+      ...mongoTrash(run, config.timeoutMs ?? TIMEOUT_MS),
     },
 
     test: () => dedicated(config)(async (c) => {

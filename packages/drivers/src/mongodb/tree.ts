@@ -8,7 +8,7 @@ import type { Values } from '@ologicdb/shared';
 import { cancellable } from '../run';
 import { DataError, NotFoundError, type DocumentAccess, type DocumentQuery, type DocumentUser, type ObjectRef } from '../types';
 import type { Run } from './client';
-import { removeChunks } from './gridfs';
+import { discard } from './trash';
 import { idKey, parseKey, toPage } from './data';
 import { parse, stringify } from './ejson';
 import { assertSafe } from './guard';
@@ -125,7 +125,7 @@ function shorten(doc: Document): string {
   return stringify(Object.fromEntries(entries));
 }
 
-export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Omit<DocumentAccess, 'stream' | 'affected' | 'batch' | 'load' | 'explain' | 'files' | 'upload' | 'download' | 'updateFile' | 'removeFiles' | 'orphans' | 'serverStatus' | 'operations' | 'killOperation' | 'accounts' | 'roles' | 'manageAccount'> {
+export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Omit<DocumentAccess, 'stream' | 'affected' | 'batch' | 'load' | 'explain' | 'files' | 'upload' | 'download' | 'updateFile' | 'removeFiles' | 'orphans' | 'serverStatus' | 'operations' | 'killOperation' | 'accounts' | 'roles' | 'manageAccount' | 'trash' | 'configureTrash' | 'restoreTrash' | 'purgeTrash' | 'dump' | 'restore'> {
   const options = { maxTimeMS: timeoutMs, promoteValues: false };
 
   async function find(client: MongoClient, ref: ObjectRef, query: DocumentQuery, user: DocumentUser): Promise<MongoFindResult> {
@@ -303,11 +303,7 @@ export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Omit
 
     removeMany: ({ database, name }, keys) => {
       const filter = identifiers(keys);
-      return run(async (c) => {
-        const { deletedCount } = await c.db(database).collection(name).deleteMany(filter, { maxTimeMS: timeoutMs });
-        await removeChunks(c.db(database), name, (filter._id as { $in: unknown[] }).$in);
-        return deletedCount;
-      });
+      return run((c) => discard(c.db(database), name, filter, (filter._id as { $in: unknown[] }).$in, { maxTimeMS: timeoutMs }));
     },
 
     aggregate: async ({ database, name }, text, { limit, signal, preview }, user) => {

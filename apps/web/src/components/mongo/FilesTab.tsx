@@ -2,7 +2,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FILE_SORTS, PREVIEW_MAX_BYTES, previewType, type MongoFile } from '@ologicdb/shared/model';
-import { api, ApiError } from '../../api';
+import { api, upload } from '../../api';
 import { Icon } from '../Icon';
 import { Modal } from '../Modal';
 import type { ObjectTarget } from '../Tree';
@@ -12,15 +12,6 @@ import { bytes } from './format';
 const PAGE = 50;
 
 /** Envoie le contenu tel quel : le serveur le transmet à GridFS en flux. */
-async function upload(url: string, file: File) {
-  const res = await fetch(`/api${url}`, { method: 'POST', headers: { 'x-ologicdb': '1', 'content-type': 'application/octet-stream' }, body: file }).catch(() => {
-    throw new ApiError('network');
-  });
-  if (res.ok) return;
-  const data = (await res.json().catch(() => ({ error: 'internal' }))) as { error?: string; detail?: string };
-  throw new ApiError(data.error ?? 'internal', data.detail);
-}
-
 function Preview({ href, filename, onClose }: { href: string; filename: string; onClose: () => void }) {
   const { t } = useTranslation();
   const type = previewType(filename)!;

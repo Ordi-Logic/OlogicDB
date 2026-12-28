@@ -9,6 +9,7 @@ export * from './types';
 export { inferColumns } from './mongodb';
 export { cellValue } from './mongodb/ejson';
 export { closeMongoClients } from './mongodb/client';
+export { mongoToolsVersion } from './mongodb/backup';
 export { rowKey } from './sql';
 
 const factories = { postgres, mysql: mysqlAdapter, mariadb: mysqlAdapter, mssql, sqlite, mongodb };

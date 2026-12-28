@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MONGO_PAGE_SIZES, wrapperOf, type MongoField, type MongoFindResult, type MongoInfo, type MongoSort } from '@ologicdb/shared/model';
+import { MONGO_PAGE_SIZES, wrapperOf, type MongoField, type MongoFindResult, type MongoInfo, type MongoSort, type MongoTrash } from '@ologicdb/shared/model';
 import { api, download } from '../../api';
 import { useStored } from '../../useStored';
 import { Icon } from '../Icon';
@@ -83,6 +83,8 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
   // Le schéma de validation guide le formulaire ; sans les droits de le lire, on s'en passe.
   const info = useQuery({ queryKey: [...scope, 'info'], queryFn: () => api<MongoInfo>(`${url}/mongo/info?${params(object)}`), enabled: !!editing });
   const schema = info.data ? (JSON.parse(info.data.options) as { validator?: { $jsonSchema?: Schema } }).validator?.$jsonSchema : undefined;
+  const trash = useQuery({ queryKey: [...scope, 'trash', 'status'], queryFn: () => api<MongoTrash>(`${url}/mongo/trash?${params(object)}&limit=1`), enabled: canWrite, staleTime: 0 });
+  const trashed = trash.data?.days != null;
   const page = query.data;
   const docs = useMemo(() => (page?.documents ?? []).map((d) => JSON.parse(d) as Json), [page]);
   const rows = useMemo(() => (prefs.flat ? docs.map((d) => flatten(d)) : docs), [docs, prefs.flat]);
@@ -206,7 +208,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
               className="danger"
               aria-label={`${t('common.delete')} ${offset + i + 1}`}
               title={t('common.delete')}
-              onClick={() => window.confirm(t('data.confirmDelete')) && write.mutate({ method: 'DELETE', body: { key: page!.keys[i] } })}
+              onClick={() => window.confirm(t(trashed ? 'mongo.trash.confirmDelete' : 'data.confirmDelete')) && write.mutate({ method: 'DELETE', body: { key: page!.keys[i] } })}
             >
               <Icon name="trash" />
             </button>
@@ -290,7 +292,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
           <button onClick={() => setBulk({ remove: false, selection: { keys: chosen } })}>{t('mongo.bulkEdit')}</button>
           <button
             className="danger"
-            onClick={() => window.confirm(t('mongo.confirmDeleteSelected', { count: chosen.length })) && write.mutate({ method: 'POST', path: 'mongo/delete', body: { keys: chosen } })}
+            onClick={() => window.confirm(t(trashed ? 'mongo.trash.confirmDeleteSelected' : 'mongo.confirmDeleteSelected', { count: chosen.length })) && write.mutate({ method: 'POST', path: 'mongo/delete', body: { keys: chosen } })}
           >
             {t('mongo.deleteSelection')}
           </button>
@@ -332,7 +334,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
 
       {importing && <ImportDocuments url={`${url}/mongo`} object={object} onClose={() => setImporting(false)} onDone={reload} />}
       {bulk && (
-        <BulkDialog url={`${url}/mongo`} object={object} name={target.name} {...bulk} fields={fields.data ?? []} onClose={() => setBulk(null)} onDone={reload} />
+        <BulkDialog url={`${url}/mongo`} object={object} name={target.name} {...bulk} trashed={trashed} fields={fields.data ?? []} onClose={() => setBulk(null)} onDone={reload} />
       )}
       {explaining && (
         <ExplainDialog

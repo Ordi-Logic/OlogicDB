@@ -130,6 +130,7 @@ function Collection({ node, database, ctx }: { node: CollectionNode; database: s
       {!view && part('index', 'index', t('mongo.index'))}
       {part('schema', 'columns', t('mongo.schema'))}
       {!view && kind !== 'timeseries' && part('validation', 'authentication', t('mongo.validation'))}
+      {!view && part('trash', 'trash', t('mongo.trash.title'))}
       {part('info', 'info', t('mongo.info'))}
       {node.views.length > 0 && (
         <Item

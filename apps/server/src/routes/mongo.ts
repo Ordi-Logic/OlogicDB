@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto';
+import { createWriteStream } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import path from 'node:path';
 import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import { cellValue, type DocumentAccess, type ImportRow } from '@ologicdb/drivers';
+import { cellValue, mongoToolsVersion, type DocumentAccess, type ImportRow } from '@ologicdb/drivers';
 import {
   csvField, mongoAffectedSchema, mongoAggregateSchema, mongoCountSchema, mongoDeleteSchema, mongoExplainSchema, mongoExportSchema, mongoFavoriteSchema,
   mongoFilterSaveSchema, PREVIEW_ROWS,
   gridfsDeleteSchema, gridfsDownloadSchema, gridfsListSchema, gridfsOrphansSchema, gridfsUpdateSchema, gridfsUploadSchema, PREVIEW_MAX_BYTES, previewType,
   mongoFindSchema, mongoImportSchema, mongoJobSchema, mongoModifySchema, type MongoField,
+  mongoBackupSchema, mongoRestoreSchema, SYSTEM_DATABASES,
+  trashConfigSchema, trashListSchema, trashPurgeSchema, trashRestoreSchema,
 } from '@ologicdb/shared';
 import { audit } from '../audit';
 import { requireUser } from '../auth';
@@ -242,6 +248,87 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     const input = mongoDeleteSchema.parse(req.body);
     const count = await remote(() => documents.removeMany(ref(input), input.keys));
     await audit(ctx, user.username, 'delete', `${input.db}.${input.name}`, `${count}`, connection.name);
+    return { count };
+  });
+
+  // Sauvegarde et restauration : seulement quand les outils officiels sont installés.
+  let tools: Promise<string | null> | undefined;
+  const toolsVersion = () => (tools ??= mongoToolsVersion(ctx.env.mongoTools));
+  async function requireTools(database: string) {
+    // Elles contiennent les comptes et l'état du serveur.
+    if (SYSTEM_DATABASES.includes(database)) throw new HttpError(403, 'forbidden_statement', database);
+    if (!(await toolsVersion())) throw new HttpError(400, 'unsupported_operation', 'mongodump');
+  }
+
+  app.get<Id>(`${BASE}/tools`, async (req) => {
+    await access(req);
+    return { version: await toolsVersion() };
+  });
+
+  app.get<Id>(`${BASE}/backup`, async (req, reply) => {
+    const { user, connection, documents } = await access(req, 60_000);
+    const { db, gzip } = mongoBackupSchema.parse(req.query);
+    await requireTools(db);
+    const stream = await remote(() => documents.dump(db, { gzip: gzip === '1', tools: ctx.env.mongoTools }));
+    await audit(ctx, user.username, 'export', db, 'mongodump', connection.name);
+    const file = `${db}-${new Date().toISOString().slice(0, 10)}.archive${gzip === '1' ? '.gz' : ''}`;
+    reply
+      .header('content-type', 'application/octet-stream')
+      .header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file)}`);
+    return reply.send(stream);
+  });
+
+  app.post<Id>(`${BASE}/restore`, async (req) => {
+    const { user, connection, documents } = await access(req, 60_000);
+    if (user.role !== 'admin') throw new HttpError(403, 'forbidden');
+    const { db, replace, confirm } = mongoRestoreSchema.parse(req.query);
+    await requireTools(db);
+    if (replace === '1' && confirm !== db) throw new HttpError(400, 'confirmation_required');
+    if (!(req.body instanceof Readable)) throw new HttpError(400, 'invalid_input');
+    // Sur le volume de données : une archive peut dépasser la place du dossier temporaire.
+    const dir = await mkdtemp(path.join(ctx.env.dataDir, 'restore-'));
+    let detail = replace === '1' ? 'mongorestore --drop' : 'mongorestore';
+    try {
+      const file = path.join(dir, 'archive');
+      await pipeline(req.body, createWriteStream(file, { mode: 0o600 }));
+      const report = await remote(() => documents.restore(db, file, { replace: replace === '1', tools: ctx.env.mongoTools }));
+      detail += `, ${report.restored} + ${report.failed} errors`;
+      return report;
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+      await audit(ctx, user.username, 'import', db, detail, connection.name);
+    }
+  });
+
+  // Corbeille : consultable par tous, gérée par qui peut écrire.
+  app.get<Id>(`${BASE}/trash`, async (req) => {
+    const { documents } = await access(req, 60_000);
+    const query = trashListSchema.parse(req.query);
+    return remote(() => documents.trash(ref(query), query));
+  });
+
+  app.put<Id>(`${BASE}/trash`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const input = trashConfigSchema.parse(req.body);
+    await remote(() => documents.configureTrash(ref(input), input.days));
+    await audit(ctx, user.username, 'ddl', `${input.db}.${input.name}`, `trash, ${input.days === null ? 'off' : `${input.days} d`}`, connection.name);
+    return { ok: true };
+  });
+
+  app.post<Id>(`${BASE}/trash/restore`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const input = trashRestoreSchema.parse(req.body);
+    const result = await remote(() => documents.restoreTrash(ref(input), input.keys));
+    await audit(ctx, user.username, 'insert', `${input.db}.${input.name}`, `trash restore, ${result.restored}`, connection.name);
+    return result;
+  });
+
+  app.post<Id>(`${BASE}/trash/purge`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const input = trashPurgeSchema.parse(req.body);
+    if (!input.keys && input.confirm !== input.name) throw new HttpError(400, 'confirmation_required');
+    const count = await remote(() => documents.purgeTrash(ref(input), input.keys));
+    await audit(ctx, user.username, 'delete', `${input.db}._trash_${input.name}`, `${input.keys ? 'purge' : 'empty'}, ${count}`, connection.name);
     return { count };
   });
 

@@ -656,3 +656,81 @@ test('connexion guidée : composée, testée, enregistrée puis relue sans le mo
   await row.getByRole('button', { name: 'Delete' }).click();
   await expect(row).toHaveCount(0);
 });
+
+test('corbeille : activation, suppression, restauration et vidage', async ({ page }) => {
+  page.on('dialog', (dialog) => void dialog.accept());
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_corbeille');
+  await db.dropDatabase();
+  await db.collection('notes').insertMany([{ titre: 'une' }, { titre: 'deux' }]);
+  await resume(page);
+
+  const aside = page.locator('aside');
+  const main = page.locator('main');
+  const button = (name: string) => main.getByRole('button', { name, exact: true });
+  await aside.getByRole('button', { name: 'Mongo', exact: true }).click();
+  await aside.getByRole('button', { name: 'e2e_corbeille', exact: true }).click();
+  await aside.getByRole('button', { name: 'notes', exact: true }).click();
+
+  await button('Trash').click();
+  await expect(main.getByText('Trash disabled')).toBeVisible();
+  await button('Enable trash').click();
+  await expect(main.getByText('kept for 30 days')).toBeVisible();
+
+  await button('Documents').click();
+  await button('Delete 1').click();
+  await expect(main.getByRole('cell', { name: 'une', exact: true })).toHaveCount(0);
+
+  await button('Trash').click();
+  await expect(main.locator('pre').filter({ hasText: '"une"' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/mongodb-corbeille.png', fullPage: true });
+  await main.getByLabel('Select 1').check();
+  await button('Restore').click();
+  await expect(main.getByText('1 document restored.')).toBeVisible();
+  expect(await db.collection('notes').countDocuments()).toBe(2);
+
+  await button('Documents').click();
+  await button('Delete 1').click();
+  await expect.poll(() => db.collection('notes').countDocuments()).toBe(1);
+  await button('Trash').click();
+  await button('Empty trash').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: 'Empty trash' })).toBeDisabled();
+  await dialog.getByRole('textbox').fill('notes');
+  await dialog.getByRole('button', { name: 'Empty trash' }).click();
+  await expect.poll(() => db.collection('_trash_notes').countDocuments()).toBe(0);
+
+  await client.close();
+});
+
+test('sauvegarde d’une base puis restauration vers une autre', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  await client.db('e2e_sauvegarde').dropDatabase();
+  await client.db('e2e_restauree').dropDatabase();
+  await client.db('e2e_sauvegarde').collection('notes').insertMany([{ titre: 'une' }, { titre: 'deux' }]);
+  await resume(page);
+
+  const aside = page.locator('aside');
+  const main = page.locator('main');
+  await aside.getByRole('button', { name: 'Mongo', exact: true }).click();
+  await aside.getByRole('button', { name: 'e2e_sauvegarde', exact: true }).click();
+  const link = main.getByRole('link', { name: 'Back up' });
+  // Les outils officiels sont facultatifs sur la machine de test.
+  test.skip(!(await link.waitFor({ timeout: 5000 }).then(() => true, () => false)), 'mongodump et mongorestore absents');
+  const [download] = await Promise.all([page.waitForEvent('download'), link.click()]);
+  expect(download.suggestedFilename()).toMatch(/^e2e_sauvegarde-.*\.archive\.gz$/);
+  const archive = await download.path();
+
+  await main.getByRole('button', { name: 'Restore…' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('mongodump archive').setInputFiles(archive);
+  // La base d'origine a déjà ces collections : refus sans remplacement.
+  await dialog.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(dialog.getByRole('alert')).toContainText('notes');
+  await dialog.getByLabel('Target database').fill('e2e_restauree');
+  await page.screenshot({ path: 'test-results/mongodb-restauration.png', fullPage: true });
+  await dialog.getByRole('button', { name: 'Restore', exact: true }).click();
+  await expect(dialog.getByRole('status')).toContainText('2 documents restored.');
+  expect(await client.db('e2e_restauree').collection('notes').countDocuments()).toBe(2);
+  await client.close();
+});

@@ -1,8 +1,9 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { MongoClient } from 'mongodb';
+import { mongoToolsVersion } from '@ologicdb/drivers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app';
 import { createContext } from '../src/context';
@@ -13,6 +14,9 @@ import { maskUri } from '../src/remote';
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'mot-de-passe-long';
 const URI = 'mongodb://root:Test_pass_123@127.0.0.1:57017/?authSource=admin&directConnection=true';
+
+const TOOLS = process.env.OLOGICDB_MONGO_TOOLS;
+const VERSION = IT ? await mongoToolsVersion(TOOLS) : null;
 
 describe('URI affichée', () => {
   it('masque le mot de passe et les options secrètes', () => {
@@ -27,7 +31,7 @@ describe('URI affichée', () => {
 
 describe.runIf(IT)('API MongoDB', () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'ologicdb-mongo-'));
-  const env = { ...loadEnv({ OLOGICDB_DATA_DIR: dataDir }), webDir: '/absent' };
+  const env = { ...loadEnv({ OLOGICDB_DATA_DIR: dataDir, OLOGICDB_MONGO_TOOLS: TOOLS }), webDir: '/absent' };
   const client = new MongoClient(URI);
   let app: FastifyInstance;
   let admin = '';
@@ -202,6 +206,66 @@ describe.runIf(IT)('API MongoDB', () => {
     const audit = JSON.stringify((await call('GET', '/api/audit')).body);
     expect(audit).toContain('createUser');
     expect(audit).not.toContain(PASSWORD);
+  });
+
+  it('réserve la gestion de la corbeille à qui peut écrire', async () => {
+    const { id } = (await call('GET', '/api/connections')).body.find((c: { name: string }) => c.name === 'Renommée');
+    const users = (await call('GET', '/api/users')).body as { id: string; username: string }[];
+    await call('PUT', `/api/connections/${id}`, { name: 'Renommée', engine: 'mongodb', useUri: true, userIds: users.filter((u) => u.username !== 'root').map((u) => u.id) });
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'lea', password: PASSWORD }, headers: { 'x-ologicdb': '1' }, remoteAddress: '10.0.0.10' });
+    const reader = `ologicdb_session=${login.cookies[0]!.value}`;
+    const base = `/api/connections/${id}/mongo/trash`;
+    const object = { db: 'ologic_api', name: 'clients' };
+    const get = async (cookie = admin) => (await call('GET', `${base}?db=ologic_api&name=clients`, undefined, cookie)).body;
+
+    expect((await call('PUT', base, { ...object, days: 5 }, reader)).status).toBe(403);
+    expect((await call('PUT', base, { ...object, days: 5 })).status).toBe(200);
+    const found = await call('POST', `/api/connections/${id}/mongo/find`, { ...object, filter: '' });
+    expect((await call('POST', `/api/connections/${id}/mongo/delete`, { ...object, keys: found.body.keys })).body.count).toBe(1);
+
+    const { days, total, entries } = await get(reader);
+    expect([days, total]).toEqual([5, 1]);
+    const keys = [entries[0].key];
+    expect((await call('POST', `${base}/restore`, { ...object, keys }, reader)).status).toBe(403);
+    expect((await call('POST', `${base}/purge`, { ...object, keys }, reader)).status).toBe(403);
+    expect((await call('POST', `${base}/purge`, object)).body.error).toBe('confirmation_required');
+    expect((await call('POST', `${base}/restore`, { ...object, keys })).body).toEqual({ restored: 1, skipped: 0 });
+    expect((await call('POST', `${base}/purge`, { ...object, confirm: 'clients' })).body).toEqual({ count: 0 });
+    expect(JSON.stringify((await call('GET', '/api/audit')).body)).toContain('trash restore');
+  });
+
+  it.skipIf(!VERSION)('laisse sauvegarder un lecteur, mais restaurer le seul administrateur', async () => {
+    const { id } = (await call('GET', '/api/connections')).body.find((c: { name: string }) => c.name === 'Renommée');
+    const base = `/api/connections/${id}/mongo`;
+    const login = async (username: string, remoteAddress: string) => {
+      const res = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username, password: PASSWORD }, headers: { 'x-ologicdb': '1' }, remoteAddress });
+      return `ologicdb_session=${res.cookies[0]!.value}`;
+    };
+    const users = (await call('GET', '/api/users')).body as { id: string; username: string }[];
+    await call('PUT', `/api/connections/${id}`, { name: 'Renommée', engine: 'mongodb', useUri: true, userIds: users.filter((u) => u.username !== 'root').map((u) => u.id) });
+    const reader = await login('lea', '10.0.0.11');
+    const editor = await login('edi', '10.0.0.12');
+
+    const backup = await app.inject({ method: 'GET', url: `${base}/backup?db=ologic_api&gzip=1`, headers: { cookie: reader } });
+    expect(backup.statusCode).toBe(200);
+    expect(backup.headers['content-disposition']).toContain('.archive.gz');
+    expect([...backup.rawPayload.subarray(0, 2)]).toEqual([0x1f, 0x8b]);
+    expect((await call('GET', `${base}/backup?db=admin`, undefined, reader)).status).toBe(403);
+
+    const restore = (cookie: string, query: string) =>
+      app.inject({ method: 'POST', url: `${base}/restore?${query}`, payload: backup.rawPayload, headers: { 'x-ologicdb': '1', 'content-type': 'application/octet-stream', cookie } });
+    for (const cookie of [reader, editor]) expect((await restore(cookie, 'db=ologic_api')).statusCode).toBe(403);
+    expect((await restore(admin, 'db=ologic_api')).json().error).toBe('restore_conflict');
+    expect((await restore(admin, 'db=ologic_api&replace=1')).json().error).toBe('confirmation_required');
+    expect((await restore(admin, 'db=admin&replace=1&confirm=admin')).statusCode).toBe(403);
+    expect((await restore(admin, 'db=a.b')).statusCode).toBe(400);
+    const done = await restore(admin, 'db=ologic_api&replace=1&confirm=ologic_api');
+    expect(done.json()).toMatchObject({ failed: 0 });
+    const audit = JSON.stringify((await call('GET', '/api/audit')).body);
+    expect(audit).toContain('mongorestore --drop');
+    expect(audit).not.toContain('Test_pass_123');
+    // Aucune archive ne reste sur le serveur.
+    expect(readdirSync(dataDir).filter((f) => f.startsWith('restore-'))).toEqual([]);
   });
 
   it('réserve l’arbre MongoDB à MongoDB', async () => {

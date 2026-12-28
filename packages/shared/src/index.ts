@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, BULK_OPS, CONVERT_TYPES, DEFAULT_ROLES, ENGINES, FILE_SORTS, FILTER_OPS, GRANT_LEVELS, GRANULARITIES, IMPORT_MAX_SIZE, VALIDATION_ACTIONS, VALIDATION_LEVELS, LANGUAGES, MAX_SELECTION, ROLES, THEMES } from './model';
+import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, BULK_OPS, CONVERT_TYPES, DEFAULT_ROLES, ENGINES, FILE_SORTS, FILTER_OPS, GRANT_LEVELS, GRANULARITIES, IMPORT_MAX_SIZE, TRASH_DAYS_MAX, VALIDATION_ACTIONS, VALIDATION_LEVELS, LANGUAGES, MAX_SELECTION, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -320,6 +320,15 @@ export const mongoModifySchema = z
   .object({ ...mongoTarget, keys: mongoKeys, set: z.object({ path: fieldPath, value: z.string().max(1_000_000) }).optional(), unset: fieldPath.optional() })
   .refine((m) => !!m.set !== (m.unset !== undefined), 'set');
 export const mongoDeleteSchema = z.object({ ...mongoTarget, keys: mongoKeys });
+export const trashListSchema = z.object({ ...mongoTarget, offset: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(100).default(20) });
+export const trashConfigSchema = z.object({ ...mongoTarget, days: z.number().int().min(0).max(TRASH_DAYS_MAX).nullable() });
+export const trashRestoreSchema = z.object({ ...mongoTarget, keys: mongoKeys });
+const databaseName = z.string().max(63).regex(/^[^/\\. "$*<>:|?\0]+$/);
+export const mongoBackupSchema = z.object({ db: databaseName, gzip: z.enum(['0', '1']).default('0') });
+/** `confirm` : nom de la base, exigé pour remplacer des collections. */
+export const mongoRestoreSchema = z.object({ db: databaseName, replace: z.enum(['0', '1']).default('0'), confirm: z.string().optional() });
+/** Sans `keys`, toute la corbeille : `confirm` reprend alors le nom de la collection. */
+export const trashPurgeSchema = z.object({ ...mongoTarget, keys: mongoKeys.optional(), confirm: z.string().optional() });
 const pipelineText = z.string().trim().min(1).max(100_000);
 export const mongoAggregateSchema = z.object({
   ...mongoTarget,

@@ -4,6 +4,7 @@ import { DataError, type AdminAccess, type DocumentUser, type ImportRow } from '
 import type { Run } from './client';
 import { parse, parseValue, stringify } from './ejson';
 import { assertSafe, NO_RIGHTS } from './guard';
+import { renameTrash } from './trash';
 
 const ROLES: Record<GrantLevel, string> = { read: 'read', write: 'readWrite', all: 'dbOwner' };
 const BATCH = 1000;
@@ -166,6 +167,12 @@ export function mongoAdmin(run: Run, authDb: string): AdminAccess {
         execute: () =>
           run(async (c) => {
             for (const { database: target, command } of steps) await c.db(target).command(command);
+            if (op.kind === 'renameTable') {
+              await renameTrash(c.db(database), op.name, op.to).catch((err: { code?: number }) => {
+                // Sans accès à la corbeille (13 : non autorisé), le renommage reste acquis.
+                if (err.code !== 13) throw err;
+              });
+            }
           }),
       };
     },
