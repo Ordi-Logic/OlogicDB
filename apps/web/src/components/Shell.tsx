@@ -9,8 +9,10 @@ import { AdminTab } from './AdminTab';
 import { AiSettingsPage } from './AiSettingsPage';
 import { AuditPage } from './AuditPage';
 import { AuthSettingsPage } from './AuthSettingsPage';
+import { Brand } from './Brand';
 import { BuilderTab } from './BuilderTab';
 import { ConnectionsPage } from './ConnectionsPage';
+import { Icon } from './Icon';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
 import { QueryTab } from './QueryTab';
@@ -27,7 +29,7 @@ type Tab = { id: string; title: string; connectionId: string } & (
   | { kind: 'admin'; target: DatabaseTarget }
 );
 
-const clampWidth = (w: number) => Math.min(Math.max(w, 180), Math.round(window.innerWidth * 0.6));
+const clampWidth = (w: number) => Math.min(Math.max(w, 220), Math.round(window.innerWidth * 0.6));
 
 export function Shell({ user }: { user: User }) {
   const { t } = useTranslation();
@@ -35,7 +37,7 @@ export function Shell({ user }: { user: User }) {
   const [active, setActive] = useState<string>('home');
   const [tabs, setTabs] = useState<Tab[]>([]);
   const sequence = useRef(0);
-  const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('sidebar')) || 320));
+  const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('sidebar')) || 280));
   const connections = useQuery({ queryKey: ['connections'], queryFn: () => api<ConnectionSummary[]>('/connections') });
 
   const logout = useMutation({
@@ -93,11 +95,11 @@ export function Shell({ user }: { user: User }) {
     localStorage.setItem('sidebar', String(value));
   };
   const drag = (e: PointerEvent<HTMLDivElement>) => {
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(window.innerWidth - e.clientX);
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) resize(e.clientX);
   };
   const nudge = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowLeft') resize(width + 20);
-    if (e.key === 'ArrowRight') resize(width - 20);
+    if (e.key === 'ArrowLeft') resize(width - 20);
+    if (e.key === 'ArrowRight') resize(width + 20);
   };
 
   // Le mot de passe d'un compte externe se gère dans l'annuaire ou chez le fournisseur.
@@ -108,86 +110,96 @@ export function Shell({ user }: { user: User }) {
   const canQuery = (id: string) => !!connections.data?.find((c) => c.id === id)?.canQuery;
 
   return (
-    <div className="shell">
-      <header>
-        <strong>OlogicDB</strong>
+    <div className="shell" style={{ gridTemplateColumns: `${width}px 5px minmax(0, 1fr)` }}>
+      <aside>
+        <Brand />
         <nav>
           {pages.map((p) => (
-            <button key={p} aria-current={active === p ? 'page' : undefined} onClick={() => setActive(p)}>{t(`nav.${p}`)}</button>
+            <button key={p} aria-current={active === p ? 'page' : undefined} onClick={() => setActive(p)}>
+              <Icon name={p} />
+              {t(`nav.${p}`)}
+            </button>
           ))}
         </nav>
-        <Preferences onChange={(p) => void api('/me/preferences', 'PATCH', p).catch(() => {})} />
-        <span className="muted">{user.username}</span>
-        <button onClick={() => logout.mutate()}>{t('header.logout')}</button>
-      </header>
-      <div className="body" style={{ gridTemplateColumns: `minmax(0, 1fr) 5px ${width}px` }}>
-        <main>
-          {visible.length > 0 && (
-            <div className="tabs">
-              {visible.map((tab) => (
-                <span key={tab.id} className={active === tab.id ? 'tab active' : 'tab'}>
-                  <button onClick={() => setActive(tab.id)}>{tab.title}</button>
-                  <button aria-label={`${t('common.close')} ${tab.title}`} onClick={() => close(tab.id)}>×</button>
-                </span>
-              ))}
-            </div>
-          )}
-          <div className="page" hidden={!pages.includes(active as Page)}>
-            {active === 'home' && (
-              <>
-                <h2>{t('home.welcome', { name: user.username })}</h2>
-                <p>
-                  {connections.data?.length === 0
-                    ? t(user.role === 'admin' ? 'home.noConnectionAdmin' : 'home.noConnection')
-                    : t('home.help')}
-                </p>
-              </>
-            )}
-            {active === 'connections' && <ConnectionsPage />}
-            {active === 'users' && <UsersPage me={user} />}
-            {active === 'authentication' && <AuthSettingsPage />}
-            {active === 'assistant' && <AiSettingsPage />}
-            {active === 'audit' && <AuditPage />}
-            {active === 'account' && <AccountPage />}
-          </div>
-          {/* Les onglets restent montés pour conserver filtres, tri et page en changeant d'onglet. */}
-          {visible.map((tab) => (
-            <div key={tab.id} className="page object" hidden={active !== tab.id}>
-              {tab.kind === 'object' && (
-                <ObjectPage target={tab.target} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
-              )}
-              {tab.kind === 'admin' && (
-                <AdminTab target={tab.target} isAdmin={user.role === 'admin'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
-              )}
-              {tab.kind === 'query' && (
-                <QueryTab target={tab.target} initial={tab.initial} assistant={!!connections.data?.find((c) => c.id === tab.connectionId)?.assistant} />
-              )}
-              {tab.kind === 'builder' && (
-                <BuilderTab target={tab.target} canQuery={canQuery(tab.connectionId)} onOpenQuery={(text) => openTool('query', tab.target, text)} />
-              )}
-            </div>
-          ))}
-        </main>
-        <div
-          className="resizer"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label={t('nav.resize')}
-          aria-valuenow={width}
-          tabIndex={0}
-          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
-          onPointerMove={drag}
-          onKeyDown={nudge}
-        />
-        <aside>
+        <section className="explorer">
           <div className="aside-title">
             <strong>{t('nav.explorer')}</strong>
-            <button title={t('common.refresh')} aria-label={t('common.refresh')} onClick={() => void client.resetQueries({ queryKey: ['tree'] })}>⟳</button>
+            <button className="icon-button" title={t('common.refresh')} aria-label={t('common.refresh')} onClick={() => void client.resetQueries({ queryKey: ['tree'] })}>
+              <Icon name="refresh" />
+            </button>
           </div>
           <ErrorMessage error={connections.error} />
           <Tree connections={connections.data ?? []} onOpen={openObject} onTool={openTool} canWrite={user.role !== 'reader'} />
-        </aside>
-      </div>
+        </section>
+        <footer>
+          <Preferences onChange={(p) => void api('/me/preferences', 'PATCH', p).catch(() => {})} />
+          <div className="account">
+            <span className="avatar" aria-hidden="true">{user.username.charAt(0).toUpperCase()}</span>
+            <span className="username">{user.username}</span>
+            <button className="icon-button" title={t('header.logout')} aria-label={t('header.logout')} onClick={() => logout.mutate()}>
+              <Icon name="logout" />
+            </button>
+          </div>
+        </footer>
+      </aside>
+      <div
+        className="resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={t('nav.resize')}
+        aria-valuenow={width}
+        tabIndex={0}
+        onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={drag}
+        onKeyDown={nudge}
+      />
+      <main>
+        {visible.length > 0 && (
+          <div className="tabs">
+            {visible.map((tab) => (
+              <span key={tab.id} className={active === tab.id ? 'tab active' : 'tab'}>
+                <button onClick={() => setActive(tab.id)}>{tab.title}</button>
+                <button aria-label={`${t('common.close')} ${tab.title}`} onClick={() => close(tab.id)}><Icon name="close" /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        <div className="page" hidden={!pages.includes(active as Page)}>
+          {active === 'home' && (
+            <>
+              <h2>{t('home.welcome', { name: user.username })}</h2>
+              <p>
+                {connections.data?.length === 0
+                  ? t(user.role === 'admin' ? 'home.noConnectionAdmin' : 'home.noConnection')
+                  : t('home.help')}
+              </p>
+            </>
+          )}
+          {active === 'connections' && <ConnectionsPage />}
+          {active === 'users' && <UsersPage me={user} />}
+          {active === 'authentication' && <AuthSettingsPage />}
+          {active === 'assistant' && <AiSettingsPage />}
+          {active === 'audit' && <AuditPage />}
+          {active === 'account' && <AccountPage />}
+        </div>
+        {/* Les onglets restent montés pour conserver filtres, tri et page en changeant d'onglet. */}
+        {visible.map((tab) => (
+          <div key={tab.id} className="page object" hidden={active !== tab.id}>
+            {tab.kind === 'object' && (
+              <ObjectPage target={tab.target} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
+            )}
+            {tab.kind === 'admin' && (
+              <AdminTab target={tab.target} isAdmin={user.role === 'admin'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
+            )}
+            {tab.kind === 'query' && (
+              <QueryTab target={tab.target} initial={tab.initial} assistant={!!connections.data?.find((c) => c.id === tab.connectionId)?.assistant} />
+            )}
+            {tab.kind === 'builder' && (
+              <BuilderTab target={tab.target} canQuery={canQuery(tab.connectionId)} onOpenQuery={(text) => openTool('query', tab.target, text)} />
+            )}
+          </div>
+        ))}
+      </main>
     </div>
   );
 }

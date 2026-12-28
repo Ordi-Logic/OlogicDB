@@ -32,9 +32,9 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await expect(page.getByText(/Connexion réussie/)).toBeVisible();
   await page.getByRole('button', { name: 'Enregistrer' }).click();
 
-  // La barre d'exploration est à droite de la zone de travail.
+  // La barre d'exploration est à gauche de la zone de travail.
   const aside = page.locator('aside');
-  expect((await aside.boundingBox())!.x).toBeGreaterThan((await page.locator('main').boundingBox())!.x);
+  expect((await aside.boundingBox())!.x).toBeLessThan((await page.locator('main').boundingBox())!.x);
 
   await aside.getByRole('button', { name: 'Boutique', exact: true }).click();
   await aside.getByRole('button', { name: 'main', exact: true }).click();

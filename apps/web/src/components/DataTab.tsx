@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EXPORT_MAX_ROWS, FILTER_OPS, PAGE_SIZES, type DataPage, type Filter, type Sort, type Values } from '@ologicdb/shared/model';
 import { api, download } from '../api';
+import { Icon } from './Icon';
 import { CellValue, cellText } from './CellValue';
 import { ImportDialog } from './ImportDialog';
 import { DocumentEditor, RowEditor } from './RowEditor';
@@ -163,8 +164,8 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
                     <td>
                       {rowEditable(index) && (
                         <>
-                          <button aria-label={`${t('common.edit')} ${offset + index + 1}`} title={t('common.edit')} onClick={() => openEditor(index)}>✎</button>
-                          <button className="danger" aria-label={`${t('common.delete')} ${offset + index + 1}`} title={t('common.delete')} onClick={() => remove(page.rowKeys[index]!)}>🗑</button>
+                          <button aria-label={`${t('common.edit')} ${offset + index + 1}`} title={t('common.edit')} onClick={() => openEditor(index)}><Icon name="edit" /></button>
+                          <button className="danger" aria-label={`${t('common.delete')} ${offset + index + 1}`} title={t('common.delete')} onClick={() => remove(page.rowKeys[index]!)}><Icon name="trash" /></button>
                         </>
                       )}
                     </td>

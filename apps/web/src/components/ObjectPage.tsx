@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { ADMIN_SUPPORT, CAPABILITIES, type AdminKind, type AdminOp } from '@ologicdb/shared/model';
+import { Icon } from './Icon';
 import { AdminDialog, type AdminRequest } from './AdminDialog';
 import { useTranslation } from 'react-i18next';
 import { DataTab } from './DataTab';
@@ -72,7 +73,7 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
             title={t('structure.columns')}
             head={[...['name', 'type', 'nullable', 'default', 'primary'].map((k) => t(`structure.${k}`)), ...(columnActions ? [''] : [])]}
             rows={data.columns.map((c) => [
-              c.name, <code>{c.type}</code>, yesNo(c.nullable), c.default, c.primaryKey ? '🔑' : '',
+              c.name, <code>{c.type}</code>, yesNo(c.nullable), c.default, c.primaryKey ? <Icon name="key" /> : '',
               ...(columnActions
                 ? [
                     <span className="actions">

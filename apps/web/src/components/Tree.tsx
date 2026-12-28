@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CAPABILITIES, type ConnectionSummary, type DbObject, type Engine, type ObjectDescription } from '@ologicdb/shared/model';
 import { api } from '../api';
+import { Icon, type IconName } from './Icon';
 import { ErrorMessage } from './ui';
 
 export interface ObjectTarget {
@@ -31,7 +32,7 @@ export const describeQuery = (o: ObjectTarget) => ({
 });
 
 interface NodeProps {
-  icon: string;
+  icon: IconName;
   label: string;
   hint?: string;
   /** Absent pour une feuille. Monté seulement à l'ouverture, ce qui charge à la demande. */
@@ -49,7 +50,7 @@ function Node({ icon, label, hint, children, onSelect, selectLabel, actions }: N
       <div className="node">
         {children ? (
           <button className="toggle" aria-expanded={open} aria-label={t(open ? 'tree.collapse' : 'tree.expand', { name: label })} onClick={() => setOpen(!open)}>
-            {open ? '▾' : '▸'}
+            <Icon name={open ? 'chevronDown' : 'chevronRight'} />
           </button>
         ) : (
           <span className="toggle" />
@@ -59,7 +60,8 @@ function Node({ icon, label, hint, children, onSelect, selectLabel, actions }: N
           title={selectLabel ?? label}
           onClick={() => (onSelect ? onSelect() : setOpen(!open))}
         >
-          <span aria-hidden="true">{icon}</span> {label}
+          <Icon name={icon} />
+          <span>{label}</span>
         </button>
         {hint && <small>{hint}</small>}
         {actions}
@@ -86,15 +88,15 @@ function ObjectParts({ target, documents }: { target: ObjectTarget; documents: b
   const { columns, indexes, keys } = query.data;
   return (
     <>
-      <Node icon="▤" label={`${t(documents ? 'tree.fields' : 'tree.columns')} (${columns.length})`}>
-        {() => columns.map((c) => <Node key={c.name} icon={c.primaryKey ? '🔑' : '·'} label={c.name} hint={c.type} />)}
+      <Node icon="columns" label={`${t(documents ? 'tree.fields' : 'tree.columns')} (${columns.length})`}>
+        {() => columns.map((c) => <Node key={c.name} icon={c.primaryKey ? 'key' : 'dot'} label={c.name} hint={c.type} />)}
       </Node>
-      <Node icon="⚡" label={`${t('tree.indexes')} (${indexes.length})`}>
-        {() => indexes.map((i) => <Node key={i.name} icon="·" label={i.name} hint={i.columns.join(', ')} />)}
+      <Node icon="index" label={`${t('tree.indexes')} (${indexes.length})`}>
+        {() => indexes.map((i) => <Node key={i.name} icon="dot" label={i.name} hint={i.columns.join(', ')} />)}
       </Node>
       {!documents && (
-        <Node icon="🔗" label={`${t('tree.keys')} (${keys.length})`}>
-          {() => keys.map((k) => <Node key={k.name} icon="·" label={k.name} hint={t(`keyKinds.${k.kind}`)} />)}
+        <Node icon="link" label={`${t('tree.keys')} (${keys.length})`}>
+          {() => keys.map((k) => <Node key={k.name} icon="dot" label={k.name} hint={t(`keyKinds.${k.kind}`)} />)}
         </Node>
       )}
     </>
@@ -109,7 +111,6 @@ interface TreeProps {
   canWrite: boolean;
 }
 export type Tool = 'query' | 'builder' | 'admin';
-const ICONS: Record<Tool, string> = { query: '⌨', builder: '🧩', admin: '🛠' };
 
 export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
   const { t } = useTranslation();
@@ -124,7 +125,7 @@ export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
           return (
             <Node
               key={o.name}
-              icon={o.kind === 'view' ? '👁' : o.kind === 'collection' ? '{}' : '▦'}
+              icon={o.kind === 'view' ? 'view' : o.kind === 'collection' ? 'braces' : 'table'}
               label={o.name}
               hint={o.kind === 'view' ? t('tree.view') : undefined}
               onSelect={() => onOpen(target)}
@@ -141,7 +142,7 @@ export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
   return (
     <ul className="tree">
       {connections.map((c) => (
-        <Node key={c.id} icon="🔌" label={c.name} hint={c.engine}>
+        <Node key={c.id} icon="connections" label={c.name} hint={c.engine}>
           {() => (
             <Loaded
               queryKey={['tree', c.id, 'databases']}
@@ -149,7 +150,7 @@ export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
               render={(database) => (
                 <Node
                   key={database}
-                  icon="🗄"
+                  icon="database"
                   label={database}
                   actions={(['query', 'builder', 'admin'] as const)
                     .filter((tool) => (tool === 'query' ? c.canQuery : tool === 'builder' || canWrite))
@@ -161,7 +162,7 @@ export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
                         aria-label={`${t(`tools.${tool}`)} ${database}`}
                         onClick={() => onTool(tool, { connectionId: c.id, connectionName: c.name, engine: c.engine, database })}
                       >
-                        {ICONS[tool]}
+                        <Icon name={tool} />
                       </button>
                     ))}
                 >
@@ -171,7 +172,7 @@ export function Tree({ connections, onOpen, onTool, canWrite }: TreeProps) {
                         queryKey={['tree', c.id, 'schemas', database]}
                         queryFn={() => api<string[]>(`/connections/${c.id}/schemas?${params({ db: database })}`)}
                         render={(schema) => (
-                          <Node key={schema} icon="📁" label={schema}>
+                          <Node key={schema} icon="folder" label={schema}>
                             {() => objects(c, database, schema)}
                           </Node>
                         )}

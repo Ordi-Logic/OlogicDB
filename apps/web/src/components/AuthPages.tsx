@@ -3,12 +3,14 @@ import { useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { AuthProviders } from '@ologicdb/shared/model';
 import { api, ApiError } from '../api';
+import { Brand } from './Brand';
 import { Preferences } from './Preferences';
 import { ErrorMessage, Field } from './ui';
 
 function AuthCard({ title, onSubmit, children }: { title: string; onSubmit: (data: FormData) => void; children: ReactNode }) {
   return (
     <main className="auth">
+      <Brand />
       <form
         className="card"
         onSubmit={(e: FormEvent<HTMLFormElement>) => {
