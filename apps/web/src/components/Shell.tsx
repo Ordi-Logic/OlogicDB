@@ -14,6 +14,8 @@ import { Brand } from './Brand';
 import { BuilderTab } from './BuilderTab';
 import { ConnectionsPage } from './ConnectionsPage';
 import { Icon } from './Icon';
+import { DatabasePage } from './mongo/DatabasePage';
+import { ServerPage } from './mongo/ServerPage';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
 import { QueryTab } from './QueryTab';
@@ -28,6 +30,8 @@ type Tab = { id: string; title: string; connectionId: string } & (
   | { kind: 'query'; target: DatabaseTarget; initial?: string }
   | { kind: 'builder'; target: DatabaseTarget }
   | { kind: 'admin'; target: DatabaseTarget }
+  | { kind: 'server'; target: DatabaseTarget }
+  | { kind: 'database'; target: DatabaseTarget }
 );
 
 const clampWidth = (w: number) => Math.min(Math.max(w, 220), Math.round(window.innerWidth * 0.6));
@@ -57,6 +61,12 @@ export function Shell({ user }: { user: User }) {
     show({ kind: 'object', target, section: section ?? 'data', title: target.name, connectionId: target.connectionId, id });
     if (section) setSection(id, section);
   };
+  const openPage = (target: DatabaseTarget) =>
+    show({
+      kind: target.database ? 'database' : 'server', target, connectionId: target.connectionId,
+      title: target.database || target.connectionName,
+      id: JSON.stringify(['page', target.connectionId, target.database]),
+    });
   const setSection = (id: string, section: ObjectSection) =>
     setTabs((current) => current.map((x) => (x.id === id && x.kind === 'object' ? { ...x, section } : x)));
   /** Avec `initial`, un nouvel onglet à chaque fois ; sinon l'onglet existant de la base est repris. */
@@ -116,7 +126,9 @@ export function Shell({ user }: { user: User }) {
   const activeObject =
     current?.kind === 'object'
       ? { connectionId: current.connectionId, database: current.target.database, name: current.target.name, section: current.section }
-      : null;
+      : current?.kind === 'database'
+        ? { connectionId: current.connectionId, database: current.target.database, name: '', section: 'data' as const }
+        : null;
   // Des onglets de plusieurs bases se distinguent par leur nom.
   const severalDatabases = new Set(visible.filter((x) => x.kind === 'object').map((x) => JSON.stringify([x.connectionId, x.target.database]))).size > 1;
   const tabTitle = (tab: Tab) => (tab.kind === 'object' && severalDatabases ? `${tab.title} · ${tab.target.database}` : tab.title);
@@ -151,7 +163,7 @@ export function Shell({ user }: { user: User }) {
             </button>
           </div>
           <ErrorMessage error={connections.error} />
-          <Tree connections={connections.data ?? []} userId={user.id} active={activeObject} onOpen={openObject} onTool={openTool} canWrite={user.role !== 'reader'} />
+          <Tree connections={connections.data ?? []} userId={user.id} active={activeObject} onOpen={openObject} onTool={openTool} onPage={openPage} canWrite={user.role !== 'reader'} />
         </section>
         <footer>
           <Preferences onChange={(p) => void api('/me/preferences', 'PATCH', p).catch(() => {})} />
@@ -214,8 +226,17 @@ export function Shell({ user }: { user: User }) {
         {visible.map((tab) => (
           <div key={tab.id} className="page object" hidden={active !== tab.id}>
             {tab.kind === 'object' && (
-              <ObjectPage target={tab.target} section={tab.section} onSection={(section) => setSection(tab.id, section)} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
+              <ObjectPage target={tab.target} userId={user.id} section={tab.section} onSection={(section) => setSection(tab.id, section)} onOpen={openObject} canWrite={user.role !== 'reader'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
             )}
+            {tab.kind === 'server' && (
+              <ServerPage
+                target={tab.target}
+                isAdmin={user.role === 'admin'}
+                onOpen={(database) => openPage({ ...tab.target, database })}
+                onChanged={(database, op) => changed(tab.connectionId, database, op)}
+              />
+            )}
+            {tab.kind === 'database' && <DatabasePage target={tab.target} userId={user.id} onOpen={openObject} />}
             {tab.kind === 'admin' && (
               <AdminTab target={tab.target} isAdmin={user.role === 'admin'} onChanged={(op) => changed(tab.connectionId, tab.target.database, op)} />
             )}

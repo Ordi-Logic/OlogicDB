@@ -90,6 +90,7 @@ interface Expansion {
 
 interface Context {
   connection: ConnectionSummary;
+  onPage: (target: DatabaseTarget) => void;
   onOpen: (o: ObjectTarget, section?: ObjectSection) => void;
   active: ActiveObject | null;
   expansion: Expansion;
@@ -125,11 +126,12 @@ function Collection({ node, database, ctx }: { node: CollectionNode; database: s
     >
       {part('data', 'braces', t('mongo.documents'))}
       {!view && part('structure', 'index', t('views.structure'))}
+      {part('info', 'info', t('mongo.info'))}
       {node.views.length > 0 && (
         <Item
           icon="view"
           kind="view"
-          label={t('mongo.views', { total: node.views.length })}
+          label={t('mongo.viewsCount', { total: node.views.length })}
           open={expansion.isOpen([...path, 'views'], false)}
           onToggle={() => expansion.toggle([...path, 'views'], false)}
         >
@@ -167,7 +169,7 @@ function Bucket({ name, database, ctx }: { name: string; database: string; ctx: 
 
 function Database({ name, filter, showSystem, actions, ctx }: { name: string; filter: string; showSystem: boolean; actions: ReactNode; ctx: Context }) {
   const { t } = useTranslation();
-  const { active, expansion } = ctx;
+  const { active, expansion, connection, onPage } = ctx;
   const current = active?.database === name;
   const open = expansion.isOpen([name], current);
   const query = useQuery({ ...collectionsQuery(ctx.connection.id, name), enabled: open });
@@ -191,7 +193,17 @@ function Database({ name, filter, showSystem, actions, ctx }: { name: string; fi
   }, [current]);
 
   return (
-    <Item icon="database" kind="database" label={name} open={open} onToggle={() => expansion.toggle([name], current)} actions={actions}>
+    <Item
+      icon="database"
+      kind="database"
+      label={name}
+      title={t('tree.open', { name })}
+      active={current && !open}
+      open={open}
+      onToggle={() => expansion.toggle([name], current)}
+      onSelect={() => onPage({ connectionId: connection.id, connectionName: connection.name, engine: connection.engine, database: name })}
+      actions={actions}
+    >
       {query.isPending && <li className="muted">{t('common.loading')}</li>}
       {query.error && <li><ErrorMessage error={query.error} /></li>}
       {query.data?.restricted && <li className="muted wrap">{t('mongo.restricted')}</li>}
@@ -222,10 +234,11 @@ interface Props {
   active: ActiveObject | null;
   onOpen: (o: ObjectTarget, section?: ObjectSection) => void;
   onTool: (tool: Tool, target: DatabaseTarget) => void;
+  onPage: (target: DatabaseTarget) => void;
   tools: Tool[];
 }
 
-export function MongoTree({ connection, userId, active, onOpen, onTool, tools }: Props) {
+export function MongoTree({ connection, userId, active, onOpen, onTool, onPage, tools }: Props) {
   const { t } = useTranslation();
   const scope = `${userId}:${connection.id}`;
   const [stored, setStored] = useStored<Record<string, boolean>>(`mongo-tree:${scope}`, {});
@@ -267,7 +280,7 @@ export function MongoTree({ connection, userId, active, onOpen, onTool, tools }:
   useEffect(() => {
     if (here) expansion.open([[here.database]]);
   }, [here?.database, here?.name]);
-  const ctx: Context = { connection, onOpen, active: here, expansion };
+  const ctx: Context = { connection, onOpen, onPage, active: here, expansion };
 
   return (
     <>

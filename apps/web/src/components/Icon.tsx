@@ -26,6 +26,7 @@ const PATHS = {
   dot: 'M12 12h.01',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 3',
   panel: 'M3 5h18v14H3zM9 5v14',
+  info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7h.01',
   query: 'M4 5l7 7-7 7M13 19h7',
   builder: 'M3 4h7v6H3zM14 14h7v6h-7zM6.5 10v7H14',
   admin: 'M4 7h9M17 7h3M15 4v6M4 17h3M11 17h9M9 14v6',

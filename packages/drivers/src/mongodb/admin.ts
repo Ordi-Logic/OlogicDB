@@ -1,5 +1,5 @@
 import type { Document } from 'mongodb';
-import type { AdminOp, DbUser, GrantLevel } from '@ologicdb/shared';
+import { SYSTEM_DATABASES, type AdminOp, type DbUser, type GrantLevel } from '@ologicdb/shared/model';
 import { DataError, type AdminAccess, type ImportRow } from '../types';
 import type { Run } from './client';
 import { parse, parseValue, stringify } from './ejson';
@@ -35,6 +35,7 @@ function commands(database: string, authDb: string, op: AdminOp): Step[] {
       if (!op.collection) throw new DataError('unsupported_operation', 'collection');
       return [{ database: op.name, command: { create: op.collection } }];
     case 'dropDatabase':
+      if (SYSTEM_DATABASES.includes(op.name)) throw new DataError('forbidden_statement', op.name);
       return [{ database: op.name, command: { dropDatabase: 1 } }];
     case 'createTable':
       return here({ create: op.name });

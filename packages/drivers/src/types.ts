@@ -1,4 +1,4 @@
-import type { AdminOp, BuilderSpec, DbObject, DbUser, MongoCollectionList, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { AdminOp, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -103,6 +103,30 @@ export type ImportRow = Record<string, Scalar> | { document: string };
 export interface DocumentAccess {
   /** Collections et vues d'une base, avec de quoi construire l'arbre. */
   collections(database: string): Promise<MongoCollectionList>;
+  databases(): Promise<MongoDatabaseInfo[]>;
+  /** `truncated` : au-delà de la limite, les collections restantes sont sans statistiques. */
+  stats(database: string): Promise<{ collections: MongoCollectionStats[]; truncated: boolean }>;
+  info(ref: ObjectRef): Promise<MongoInfo>;
+  /** Champs d'un échantillon de documents. */
+  fields(ref: ObjectRef): Promise<MongoField[]>;
+  find(ref: ObjectRef, query: DocumentQuery, user: DocumentUser): Promise<MongoFindResult>;
+  countMatching(ref: ObjectRef, filter: string, user: DocumentUser): Promise<number>;
+  /** Tous les documents filtrés, dans la limite de `max`, pour l'export. */
+  page(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, max: number, user: DocumentUser): Promise<RawPage>;
+}
+
+/** Ce que les garde-fous doivent savoir de l'utilisateur. */
+export interface DocumentUser {
+  /** $where, $function et $accumulator exécutent du code sur le serveur. */
+  admin: boolean;
+}
+export interface DocumentQuery {
+  /** Extended JSON ; vide : tous les documents. */
+  filter: string;
+  sort: MongoSort[];
+  limit: number;
+  offset: number;
+  after?: string;
 }
 
 export interface Adapter extends DataAccess, QueryAccess, AdminAccess {

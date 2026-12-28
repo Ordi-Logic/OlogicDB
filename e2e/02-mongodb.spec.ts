@@ -38,7 +38,7 @@ test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   await expect(page.getByRole('cell', { name: 'event 499' })).toBeVisible();
 
   await page.getByRole('button', { name: '+ Filter' }).click();
-  await page.getByLabel('Column').selectOption('n');
+  await page.getByLabel('Field', { exact: true }).fill('n');
   await page.getByLabel('Value', { exact: true }).fill('42');
   await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(rows).toHaveCount(1);
@@ -101,7 +101,7 @@ test('arbre MongoDB : vues, GridFS, filtre, mémorisation et onglets', async ({ 
   await item('clients_actifs_qc').click();
   await aside.getByLabel('Filter Mongo').fill('');
   await expect(item('clients_actifs_qc')).toBeVisible();
-  await expect(page.getByRole('cell', { name: '9007199254740993' })).toBeVisible();
+  await expect(page.getByRole('cell', { name: /9007199254740993/ })).toBeVisible();
 
   // Onglets de deux bases : le nom de la base apparaît ; le clic du milieu ferme.
   await aside.getByRole('button', { name: 'Expand e2e_autre', exact: true }).click();
@@ -134,3 +134,97 @@ test('arbre MongoDB : vues, GridFS, filtre, mémorisation et onglets', async ({ 
   await client.db('e2e_autre').dropDatabase();
   await client.close();
 });
+
+test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_ecrans');
+  await db.dropDatabase();
+  await db.collection('produits').insertMany(
+    Array.from({ length: 45 }, (_, i) => ({ n: i, nom: `produit ${i}`, lieu: { ville: i % 2 ? 'Lyon' : 'Paris' }, cree: new Date('2026-01-01') })),
+  );
+  await db.command({ create: 'pairs', viewOn: 'produits', pipeline: [{ $match: { n: { $mod: [2, 0] } } }] });
+  await db.collection('photos.files').insertOne({});
+  await db.collection('photos.chunks').insertOne({});
+
+  await page.goto('/');
+  await page.getByLabel(/^(Username|Identifiant)$/).fill('admin');
+  await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
+  await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
+  await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
+
+  const aside = page.locator('aside');
+  const main = page.locator('main');
+  const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+
+  // Le nom de la connexion ouvre la liste des bases, celui d'une base ses collections.
+  await aside.getByRole('button', { name: 'Mongo', exact: true }).click();
+  await expect(main.getByRole('row', { name: /^admin system/ })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Drop database admin' })).toHaveCount(0);
+  await button('e2e_ecrans').click();
+  await expect(main.getByRole('row', { name: /^photos GridFS bucket 1/ })).toBeVisible();
+  await expect(main.getByRole('row', { name: /^produits Collection 45/ })).toBeVisible();
+  await expect(main.getByRole('row', { name: /^Total 3/ })).toBeVisible();
+  await page.screenshot({ path: 'test-results/mongodb-collections.png' });
+  await button('produits').click();
+
+  await expect(page.getByText('45 in total')).toBeVisible();
+  await page.getByLabel('Rows per page').selectOption('20');
+  await expect(page.getByText('1–20')).toBeVisible();
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await expect(page.getByText('21–40')).toBeVisible();
+  await expect(main.getByRole('cell', { name: 'produit 20', exact: true })).toBeVisible();
+
+  // Tri sur deux colonnes, et colonnes à plat.
+  await page.getByLabel('Flatten').check();
+  await button('lieu.ville').click();
+  await button('n').click({ modifiers: ['Shift'] });
+  await button('n ▲2').click({ modifiers: ['Shift'] });
+  await expect(main.locator('.grid tbody tr:has(td)').first()).toContainText('produit 43');
+
+  // Filtre visuel vers JSON, puis un filtre trop complexe reste en JSON.
+  await page.getByRole('button', { name: '+ Filter' }).click();
+  await page.getByLabel('Field', { exact: true }).fill('lieu.ville');
+  await page.getByLabel('Value', { exact: true }).fill('Lyon');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByText('22 in total')).toBeVisible();
+  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  const editor = main.locator('.filter-editor');
+  await expect(editor).toContainText('"lieu.ville": "Lyon"');
+  await editor.locator('.view-lines').click();
+  await page.keyboard.press('Control+A');
+  await page.keyboard.insertText('{"n": {"$mod": [10, 0]}}');
+  // L'éditeur ferme de lui-même guillemets et accolades : on retire ce qui reste après la saisie.
+  await page.keyboard.press('Control+Shift+End');
+  await page.keyboard.press('Delete');
+  await page.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(page.getByText('5 in total')).toBeVisible();
+  await page.getByRole('button', { name: 'Visual' }).click();
+  await expect(page.getByText('Filter too complex')).toBeVisible();
+
+  await button('Tree').click();
+  await expect(main.locator('.document-card')).toHaveCount(5);
+  await button('JSON documents').click();
+  await expect(main.locator('.document-card pre').first()).toContainText('"$date"');
+  await page.screenshot({ path: 'test-results/mongodb-documents.png' });
+
+  // Infos puis retour : filtre et affichage conservés.
+  await button('Info').click();
+  await expect(main.getByText('Danger zone')).toBeVisible();
+  await expect(main.locator('.facts')).toContainText('45');
+  await page.screenshot({ path: 'test-results/mongodb-infos.png' });
+  await button('Documents').click();
+  await expect(page.getByText('5 in total')).toBeVisible();
+
+  // Une vue : lecture seule, source et pipeline.
+  await aside.getByRole('button', { name: 'Expand Views [1]', exact: true }).click();
+  await aside.getByRole('button', { name: 'pairs', exact: true }).click();
+  await expect(main.getByText('23 in total').filter({ visible: true })).toBeVisible();
+  await expect(button('Add document')).toHaveCount(0);
+  await button('Info').click();
+  await expect(main.locator('pre').filter({ visible: true })).toContainText('$mod');
+  await expect(button('Rename')).toHaveCount(0);
+
+  await db.dropDatabase();
+  await client.close();
+});
+

@@ -1,4 +1,6 @@
 // Sans dépendance : importé par le navigateur, où zod n'a pas sa place (CSP sans eval).
+export * from './mongo';
+export * from './mongoFilter';
 export * from './mongoTree';
 export const ENGINES = ['postgres', 'mysql', 'mariadb', 'mssql', 'sqlite', 'mongodb'] as const;
 export type Engine = (typeof ENGINES)[number];

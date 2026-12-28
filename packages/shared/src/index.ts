@@ -237,3 +237,17 @@ export const aiSettingsSchema = z
     if (s.enabled && s.provider === 'openai' && !s.baseUrl) ctx.addIssue({ code: 'custom', path: ['baseUrl'], message: 'required' });
   });
 export const assistantSchema = z.object({ db: database, question: z.string().trim().min(1).max(4000) });
+
+const mongoFilter = z.string().max(100_000).default('');
+const mongoSort = z.array(z.object({ field: z.string().min(1), dir: z.enum(['asc', 'desc']) })).max(8).default([]);
+const mongoTarget = { db: z.string().min(1), name: z.string().min(1) };
+export const mongoFindSchema = z.object({
+  ...mongoTarget,
+  filter: mongoFilter,
+  sort: mongoSort,
+  limit: z.number().int().min(1).max(500).default(50),
+  offset: z.number().int().min(0).default(0),
+  after: z.string().max(10_000).optional(),
+});
+export const mongoCountSchema = z.object({ ...mongoTarget, filter: mongoFilter });
+export const mongoExportSchema = z.object({ ...mongoTarget, filter: mongoFilter, sort: mongoSort, format: z.enum(['csv', 'json']) });

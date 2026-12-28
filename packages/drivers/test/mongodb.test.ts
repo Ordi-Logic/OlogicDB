@@ -103,6 +103,88 @@ describe.runIf(IT).each(targets)('mongodb, $name', ({ config, url }) => {
     await expect(adapter.update(ref, { key: page.rowKeys[0]!, original, document: original })).rejects.toMatchObject({ code: 'conflict' });
   });
 
+  const items = { database: DB, name: 'items' };
+  const user = { admin: false };
+  const read = (query: Partial<{ filter: string; sort: { field: string; dir: 'asc' | 'desc' }[]; limit: number; offset: number; after: string }>) =>
+    adapter.documents!.find(items, { filter: '', sort: [], limit: 4, offset: 0, ...query }, user);
+  const ids = (docs: string[]) => docs.map((d) => stringify((parse(d) as { _id: unknown })._id, undefined));
+
+  it('pagine par position, avec des _id de tous types', async () => {
+    await client.db(DB).collection<{ _id: unknown }>('items').insertMany(
+      [1, 2, 'a', 'b', new ObjectId(), { k: 1 }, 3, Long.fromString('9007199254740993'), 'c', new ObjectId()].map((_id) => ({ _id: _id as never })),
+    );
+    for (const dir of ['asc', 'desc'] as const) {
+      const sort = [{ field: '_id', dir }];
+      const everything = ids((await read({ sort, limit: 50 })).documents);
+      const paged: string[] = [];
+      let after: string | undefined;
+      for (let offset = 0; offset < 10; offset += 4) {
+        const page = await read({ sort, offset, after });
+        paged.push(...ids(page.documents));
+        after = page.next;
+      }
+      expect(everything).toHaveLength(10);
+      expect(paged).toEqual(everything);
+    }
+    // La position prime : l'offset n'est qu'un repli.
+    const first = await read({});
+    expect(ids((await read({ after: first.next, offset: 0 })).documents)).toEqual(ids((await read({ offset: 4 })).documents));
+    // Ni curseur avec un filtre ou un autre tri.
+    expect((await read({ filter: '{"_id": {"$exists": true}}' })).next).toBeUndefined();
+    expect((await read({ sort: [{ field: 'x', dir: 'asc' }] })).next).toBeUndefined();
+    // Sur une vue, sans index : repli sur le comptage.
+    const view = await adapter.documents!.find({ database: DB, name: 'v1' }, { filter: '', sort: [], limit: 1, offset: 0, after: first.next }, user);
+    expect(view.documents).toHaveLength(1);
+  });
+
+  it('filtre, trie sur plusieurs champs et compte', async () => {
+    const page = await read({ filter: '{"_id": {"$type": "string"}}', sort: [{ field: '_id', dir: 'desc' }] });
+    expect(ids(page.documents)).toEqual(['"c"', '"b"', '"a"']);
+    expect(await adapter.documents!.countMatching(items, '', user)).toBe(10);
+    expect(await adapter.documents!.countMatching(items, '{"_id": "a"}', user)).toBe(1);
+    expect(await adapter.documents!.countMatching({ database: DB, name: 'v1' }, '', user)).toBe(1);
+    await expect(read({ filter: '[1]' })).rejects.toMatchObject({ code: 'invalid_query' });
+  });
+
+  it('réserve l’exécution de code aux administrateurs, même imbriquée', async () => {
+    for (const filter of ['{"$where": "true"}', '{"$or": [{"a": 1}, {"$expr": {"$function": {"body": "1", "args": [], "lang": "js"}}}]}']) {
+      await expect(read({ filter })).rejects.toMatchObject({ code: 'forbidden_statement' });
+      await expect(adapter.documents!.countMatching(items, filter, user)).rejects.toMatchObject({ code: 'forbidden_statement' });
+      await expect(adapter.documents!.page(items, { filter, sort: [] }, 10, user)).rejects.toMatchObject({ code: 'forbidden_statement' });
+    }
+    expect((await adapter.documents!.find(items, { filter: '{"$where": "true"}', sort: [], limit: 20, offset: 0 }, { admin: true })).documents).toHaveLength(10);
+  });
+
+  it('abrège un document trop gros et interdit de le modifier', async () => {
+    await client.db(DB).collection('gros').insertOne({ texte: 'x'.repeat(1_100_000), n: 1 });
+    const page = await adapter.documents!.find({ database: DB, name: 'gros' }, { filter: '', sort: [], limit: 5, offset: 0 }, user);
+    expect(page.documents[0]!.length).toBeLessThan(2000);
+    expect(page.keys).toEqual([null]);
+  });
+
+  it('donne statistiques, détails et champs', async () => {
+    const { collections, truncated } = await adapter.documents!.stats(DB);
+    expect(truncated).toBe(false);
+    const byName = Object.fromEntries(collections.map((c) => [c.name, c]));
+    expect(byName.items!.stats).toMatchObject({ count: 10, indexes: 1 });
+    expect(byName.v1!.stats).toBeNull();
+    expect(byName.mesures!.stats).not.toBeNull();
+    const view = await adapter.documents!.info({ database: DB, name: 'v2' });
+    expect(view).toMatchObject({ type: 'view', viewOn: 'v1', stats: null });
+    expect(JSON.parse(view.pipeline!)).toEqual([]);
+    expect(await adapter.documents!.info({ database: DB, name: 'journal' })).toMatchObject({ capped: true });
+    const fields = await adapter.documents!.fields(ref);
+    expect(fields).toContainEqual({ path: 'big', types: ['Long'] });
+    expect(fields).toContainEqual({ path: 'real', types: ['number'] });
+    expect((await adapter.documents!.databases()).find((d) => d.name === DB)!.collections).toBeGreaterThan(5);
+  });
+
+  it('refuse de supprimer les bases système', async () => {
+    for (const name of ['admin', 'local', 'config']) {
+      await expect(adapter.planAdmin(name, { kind: 'dropDatabase', name })).rejects.toMatchObject({ code: 'forbidden_statement' });
+    }
+  });
+
   it('importe un grand entier de CSV en Long', async () => {
     await adapter.importRows({ database: DB, name: 'csv' }, [{ n: '9007199254740993' }]);
     const stored = await client.db(DB).collection('csv').findOne({}, { promoteValues: false });

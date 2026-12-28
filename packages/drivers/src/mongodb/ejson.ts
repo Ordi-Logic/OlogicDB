@@ -1,4 +1,5 @@
 import { BSON, EJSON } from 'bson';
+import { unsafeInteger } from '@ologicdb/shared/model';
 import { DataError } from '../types';
 
 /** Dates que l'écriture ISO représente exactement : années 1970 à 9999. */
@@ -31,16 +32,6 @@ function simplify(value: unknown): unknown {
  */
 export const stringify = (value: unknown, indent: number | undefined = 2) =>
   JSON.stringify(simplify(EJSON.serialize(value as object, { relaxed: false })), null, indent);
-
-const TOKEN = /"(?:[^"\\]|\\.)*"|-?\d+(\.\d+)?([eE][+-]?\d+)?/g;
-
-/** Entier écrit sans enveloppe et trop grand pour être lu exactement. */
-export function unsafeInteger(text: string): string | undefined {
-  for (const [token, fraction, exponent] of text.matchAll(TOKEN)) {
-    if (token[0] !== '"' && !fraction && !exponent && !Number.isSafeInteger(Number(token))) return token;
-  }
-  return undefined;
-}
 
 /** Lit de l'Extended JSON en conservant les types ; lève une erreur plutôt que d'arrondir. */
 export function parse(text: string): unknown {

@@ -66,6 +66,10 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 
 - **Connexion** : par hôte et identifiants, ou par URI (`mongodb://`, `mongodb+srv://`). L'URI est chiffrée et n'est réaffichée qu'avec le mot de passe masqué. Les clients sont réutilisés puis fermés après 5 minutes d'inactivité.
 - **Arbre** : les vues sont rangées sous leur source ; `X.files` et `X.chunks` forment un bucket ; les collections `system.*` et `_trash_*` sont masquées par défaut. Le filtre porte sur les noms des bases, collections et vues. Le dépliage est mémorisé par connexion, dans le navigateur.
+- **Bases et collections** : cliquer une connexion liste les bases ; cliquer une base liste ses collections avec leurs tailles (300 au plus pour les statistiques).
+- **Documents** : affichage en tableau, arbre ou JSON ; colonnes masquables, déplaçables, redimensionnables et « à plat » ; tri sur plusieurs colonnes (Maj+clic). Le filtre se saisit en lignes ou en JSON. Sans filtre et trié par `_id`, les pages suivantes sont lues à partir du dernier document, sans recompter depuis le début.
+- **Filtres** : `$where`, `$function` et `$accumulator` sont réservés aux administrateurs. L'éditeur de requêtes n'est pas soumis à cette règle.
+- Un document de plus d'un million de caractères est abrégé et ne peut pas être modifié. Les bases `admin`, `local` et `config` ne peuvent pas être supprimées depuis l'administration.
 - **Compte aux droits limités** à certaines collections : MongoDB ne donne que leurs noms, les vues restent alors à la racine.
 
 ## Assistant IA

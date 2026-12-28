@@ -18,7 +18,7 @@ export interface ObjectTarget {
   kind: DbObject['kind'];
 }
 
-export type ObjectSection = 'data' | 'structure';
+export type ObjectSection = 'data' | 'structure' | 'info';
 
 export interface DatabaseTarget {
   connectionId: string;
@@ -116,12 +116,14 @@ interface TreeProps {
   active: ActiveObject | null;
   onOpen: (o: ObjectTarget, section?: ObjectSection) => void;
   onTool: (tool: Tool, target: DatabaseTarget) => void;
+  /** MongoDB : liste des bases (`database` vide) ou des collections d'une base. */
+  onPage: (target: DatabaseTarget) => void;
   /** L'utilisateur peut modifier la structure. */
   canWrite: boolean;
 }
 export type Tool = 'query' | 'builder' | 'admin';
 
-export function Tree({ connections, userId, active, onOpen, onTool, canWrite }: TreeProps) {
+export function Tree({ connections, userId, active, onOpen, onTool, onPage, canWrite }: TreeProps) {
   const { t } = useTranslation();
   const [opened, setOpened] = useStored<Record<string, boolean>>(`tree:${userId}`, {});
   const toolsFor = (c: ConnectionSummary) =>
@@ -160,9 +162,17 @@ export function Tree({ connections, userId, active, onOpen, onTool, canWrite }: 
           label={c.name}
           hint={c.engine}
           expanded={[!!opened[c.id], (open) => setOpened((current) => ({ ...current, [c.id]: open }))]}
+          onSelect={
+            c.engine === 'mongodb'
+              ? () => {
+                  setOpened((current) => ({ ...current, [c.id]: true }));
+                  onPage({ connectionId: c.id, connectionName: c.name, engine: c.engine, database: '' });
+                }
+              : undefined
+          }
         >
           {() => c.engine === 'mongodb' ? (
-            <MongoTree connection={c} userId={userId} active={active} onOpen={onOpen} onTool={onTool} tools={toolsFor(c)} />
+            <MongoTree connection={c} userId={userId} active={active} onOpen={onOpen} onTool={onTool} onPage={onPage} tools={toolsFor(c)} />
           ) : (
             <Loaded
               queryKey={['tree', c.id, 'databases']}

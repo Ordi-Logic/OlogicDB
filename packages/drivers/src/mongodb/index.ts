@@ -18,7 +18,7 @@ export function mongodb(config: ConnectionConfig): Adapter {
     ...mongoAdmin(run, authDb),
     // Une requête saisie s'interrompt en fermant son client : il n'est donc pas partagé.
     ...mongoQuery(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
-    documents: mongoTree(run),
+    documents: mongoTree(run, config.timeoutMs ?? TIMEOUT_MS),
 
     test: () => dedicated(config)(async (c) => {
       const admin = c.db('admin');
@@ -89,7 +89,7 @@ export function inferColumns(docs: Document[]): ColumnInfo[] {
   }));
 }
 
-function bsonType(v: unknown): string {
+export function bsonType(v: unknown): string {
   if (v === null) return 'null';
   if (Array.isArray(v)) return 'array';
   if (v instanceof Date) return 'date';

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { EJSON } from 'bson';
 import type { Document } from 'mongodb';
 import type { Filter, Values } from '@ologicdb/shared';
-import { DataError, type DataAccess } from '../types';
+import { DataError, type DataAccess, type RawPage } from '../types';
 import type { Run } from './client';
 import { cellValue, parseDocument, parseValue, stringify } from './ejson';
 import { inferColumns } from './index';
@@ -40,11 +40,25 @@ export function preserveTypes(original: unknown, edited: unknown): unknown {
   return edited;
 }
 
-const idKey = (id: unknown): Values => ({ _id: EJSON.stringify({ v: id }, { relaxed: false }) });
+export const idKey = (id: unknown): { _id: string } => ({ _id: EJSON.stringify({ v: id }, { relaxed: false }) });
 
 function parseKey(key: Values): Document {
   if (typeof key._id !== 'string' || Object.keys(key).length !== 1) throw new DataError('not_editable');
   return { _id: { $eq: (EJSON.parse(key._id, { relaxed: false }) as Document).v } };
+}
+
+export function toPage(docs: Document[], limit: number): RawPage {
+  const page = docs.slice(0, limit);
+  // Les valeurs de la grille sont celles qu'on lira dans l'éditeur.
+  const plain = page.map((d) => JSON.parse(stringify(d)) as Record<string, unknown>);
+  const columns = inferColumns(page).map((col) => ({ name: col.name, type: col.type, readOnly: col.name === '_id' }));
+  return {
+    columns,
+    rows: plain.map((doc) => columns.map((col) => cellValue(doc[col.name]))),
+    rowKeys: page.map((d) => (d._id === undefined ? null : idKey(d._id))),
+    hasMore: docs.length > limit,
+    documents: page.map((d) => stringify(d)),
+  };
 }
 
 export function mongoData(run: Run, timeoutMs: number): DataAccess {
@@ -62,19 +76,7 @@ export function mongoData(run: Run, timeoutMs: number): DataAccess {
           .skip(offset)
           .limit(limit + 1)
           .toArray();
-        const page = docs.slice(0, limit);
-        // Les valeurs de la grille sont celles qu'on lira dans l'éditeur.
-        const plain = page.map((d) => JSON.parse(stringify(d)) as Record<string, unknown>);
-        const names = inferColumns(page);
-        const columns = names.map((col) => ({ name: col.name, type: col.type, readOnly: col.name === '_id' }));
-        const documents = page.map((d) => stringify(d));
-        return {
-          columns,
-          rows: plain.map((doc) => columns.map((col) => cellValue(doc[col.name]))),
-          rowKeys: page.map((d) => (d._id === undefined ? null : idKey(d._id))),
-          hasMore: docs.length > limit,
-          documents,
-        };
+        return toPage(docs, limit);
       }),
 
     count: ({ database, name }, filters) =>

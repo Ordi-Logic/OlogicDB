@@ -75,6 +75,23 @@ describe.runIf(IT)('API MongoDB', () => {
     expect((await call('POST', '/api/connections', { name: 'SQL', engine: 'postgres', useUri: true, uri: URI })).status).toBe(400);
   });
 
+  it('applique les garde-fous selon le rôle, côté serveur', async () => {
+    const { id } = (await call('GET', '/api/connections')).body.find((c: { name: string }) => c.name === 'Renommée');
+    const user = await call('POST', '/api/users', { username: 'lea', password: PASSWORD, role: 'reader' });
+    await call('PUT', `/api/connections/${id}`, { name: 'Renommée', engine: 'mongodb', useUri: true, userIds: [user.body.id] });
+    const reader = (await call('POST', '/api/auth/login', { username: 'lea', password: PASSWORD }, '')).cookie;
+    const query = { db: 'ologic_api', name: 'clients', filter: '{"$and": [{"$where": "true"}]}' };
+    for (const route of ['find', 'count', 'export']) {
+      const body = route === 'export' ? { ...query, format: 'json' } : query;
+      expect((await call('POST', `/api/connections/${id}/mongo/${route}`, body, reader)).body.error).toBe('forbidden_statement');
+    }
+    expect((await call('POST', `/api/connections/${id}/mongo/find`, query)).body.documents).toHaveLength(1);
+    expect((await call('POST', `/api/connections/${id}/mongo/find`, { ...query, filter: '' }, reader)).body.documents).toHaveLength(1);
+    const drop = { db: 'admin', op: { kind: 'dropDatabase', name: 'admin' }, confirm: 'admin' };
+    expect((await call('POST', `/api/connections/${id}/admin`, drop)).body.error).toBe('forbidden_statement');
+    expect((await call('GET', `/api/connections/${id}/mongo/databases`, undefined, reader)).status).toBe(200);
+  });
+
   it('réserve l’arbre MongoDB à MongoDB', async () => {
     const created = await call('POST', '/api/connections', { name: 'PG', engine: 'postgres', host: '127.0.0.1' });
     expect((await call('GET', `/api/connections/${created.body.id}/mongo/collections?db=x`)).body.error).toBe('unsupported_operation');

@@ -14,6 +14,7 @@ import type { StoredConnection, StoredUser } from '../store';
 import { adminRoutes } from './admin';
 import { assistantRoutes } from './ai';
 import { dataRoutes } from './data';
+import { mongoRoutes } from './mongo';
 import { queryRoutes } from './query';
 
 const publicConnection = ({ passwordEnc, readPasswordEnc, uriEnc: _, ...c }: StoredConnection, uri: string): Connection => ({
@@ -155,6 +156,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   const query = z.object({ db: z.string().min(1), schema: z.string().optional(), name: z.string().optional() });
 
   dataRoutes(app, ctx, { authorized, open });
+  mongoRoutes(app, ctx, { authorized, open });
   queryRoutes(app, ctx, { authorized, open });
   assistantRoutes(app, ctx, { authorized, open });
   adminRoutes(app, ctx, { authorized, open });
@@ -174,14 +176,6 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     const adapter = await explore(req);
     const { db, schema } = query.parse(req.query);
     return remote(() => adapter.listObjects(db, schema));
-  });
-
-  app.get<Id>('/api/connections/:id/mongo/collections', async (req) => {
-    const adapter = await explore(req);
-    const { db } = query.parse(req.query);
-    const { documents } = adapter;
-    if (!documents) throw new HttpError(400, 'unsupported_operation');
-    return remote(() => documents.collections(db));
   });
 
   app.get<Id>('/api/connections/:id/describe', async (req) => {

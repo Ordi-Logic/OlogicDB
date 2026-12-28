@@ -7,7 +7,7 @@ import { api, download } from '../api';
 import { Icon } from './Icon';
 import { CellValue, cellText } from './CellValue';
 import { ImportDialog } from './ImportDialog';
-import { DocumentEditor, RowEditor } from './RowEditor';
+import { RowEditor } from './RowEditor';
 import type { ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
@@ -37,7 +37,6 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
     staleTime: 0,
   });
   const page = query.data;
-  const documents = !!page?.documents;
 
   const count = useMutation({ mutationFn: () => api<{ count: number }>(`${url}/count`, 'POST', { ...object, filters }) });
   const exporting = useMutation({
@@ -61,7 +60,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
 
   // Une vue n'est pas modifiable depuis la grille.
   const editable = canWrite && target.kind !== 'view';
-  const rowEditable = (i: number) => editable && !!page?.rowKeys[i] && (!documents || !!page.documents![i]);
+  const rowEditable = (i: number) => editable && !!page?.rowKeys[i];
 
   const restart = () => {
     setOffset(0);
@@ -109,12 +108,11 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
             {t('data.addFilter')}
           </button>
           {(draft.length > 0 || filters.length > 0) && <button className="primary">{t('data.apply')}</button>}
-          {documents && draft.length > 0 && <small>{t('data.mongoFilterHelp')}</small>}
         </div>
       </form>
 
       <div className="actions toolbar">
-        {editable && <button onClick={() => openEditor(null)}>{t(documents ? 'data.addDocument' : 'data.addRow')}</button>}
+        {editable && <button onClick={() => openEditor(null)}>{t('data.addRow')}</button>}
         {editable && <button onClick={() => setImporting(true)}>{t('admin.import')}</button>}
         <button onClick={() => void client.invalidateQueries({ queryKey: scope })}>{t('common.refresh')}</button>
         <button onClick={() => exporting.mutate('csv')} disabled={exporting.isPending}>{t('data.exportCsv')}</button>
@@ -131,7 +129,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
 
       <ErrorMessage error={query.error ?? count.error ?? exporting.error ?? (editing ? null : write.error)} />
       {exporting.data?.truncated && <p className="error">{t('data.truncatedExport', { count: EXPORT_MAX_ROWS })}</p>}
-      {editable && page && !documents && rows.length > 0 && page.rowKeys.every((k) => !k) && <p className="muted">{t('data.noKey')}</p>}
+      {editable && page && rows.length > 0 && page.rowKeys.every((k) => !k) && <p className="muted">{t('data.noKey')}</p>}
       {query.isPending && <p>{t('common.loading')}</p>}
 
       {page && (
@@ -188,7 +186,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
         <ImportDialog
           url={url}
           object={object}
-          documents={documents}
+          documents={false}
           onClose={() => setImporting(false)}
           onDone={() => {
             count.reset();
@@ -196,7 +194,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
           }}
         />
       )}
-      {editing && page && !documents && (
+      {editing && page && (
         <RowEditor
           title={t(editing.index === null ? 'data.addRow' : 'data.editRow')}
           columns={page.columns}
@@ -209,23 +207,6 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
             else if (Object.keys(values).length) write.mutate({ method: 'PATCH', body: { key: page.rowKeys[editing.index], values } });
             else setEditing(null);
           }}
-        />
-      )}
-      {editing && documents && (
-        <DocumentEditor
-          title={t(editing.index === null ? 'data.addDocument' : 'data.editDocument')}
-          initial={editing.index === null ? '{\n  \n}' : page!.documents![editing.index]!}
-          error={write.error}
-          busy={write.isPending}
-          onClose={() => setEditing(null)}
-          onSave={(document) =>
-            editing.index === null
-              ? write.mutate({ method: 'POST', body: { document } })
-              : write.mutate({
-                  method: 'PATCH',
-                  body: { key: page!.rowKeys[editing.index], original: page!.documents![editing.index], document },
-                })
-          }
         />
       )}
     </div>

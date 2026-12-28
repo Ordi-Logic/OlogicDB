@@ -5,6 +5,8 @@ import { Icon } from './Icon';
 import { AdminDialog, type AdminRequest } from './AdminDialog';
 import { useTranslation } from 'react-i18next';
 import { DataTab } from './DataTab';
+import { DocumentsTab } from './mongo/DocumentsTab';
+import { InfoTab } from './mongo/InfoTab';
 import { describeQuery, type ObjectSection, type ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
@@ -64,9 +66,10 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
           <div className="actions">
             {action('addColumn')}
             {action('createIndex', { fields: data.columns.map((c) => c.name) })}
-            {action('renameTable')}
-            {action('truncateTable', {}, true)}
-            {view ? action('dropView', {}, true) : action('dropTable', {}, true)}
+            {/* MongoDB : renommer, vider et supprimer sont dans la zone sensible de l'onglet Infos. */}
+            {!documents && action('renameTable')}
+            {!documents && action('truncateTable', {}, true)}
+            {!documents && (view ? action('dropView', {}, true) : action('dropTable', {}, true))}
           </div>
           {data.sampled !== undefined && <p className="muted">{t('structure.sampled', { count: data.sampled })}</p>}
           <Table
@@ -124,25 +127,49 @@ function Structure({ target, canWrite, onChanged }: { target: ObjectTarget; canW
 
 interface PageProps {
   target: ObjectTarget;
+  userId: string;
   section: ObjectSection;
   onSection: (section: ObjectSection) => void;
   canWrite: boolean;
   onChanged: Changed;
+  onOpen: (target: ObjectTarget) => void;
 }
 
-export function ObjectPage({ target, section: view, onSection: setView, canWrite, onChanged }: PageProps) {
+export function ObjectPage({ target, userId, section, onSection, canWrite, onChanged, onOpen }: PageProps) {
   const { t } = useTranslation();
   const { documents } = CAPABILITIES[target.engine];
+  const sections: ObjectSection[] = !documents ? ['data', 'structure'] : target.kind === 'view' ? ['data', 'info'] : ['data', 'structure', 'info'];
+  // Une fois chargés, les documents restent montés : filtre, tri et page survivent aux autres sections.
+  const [visited, setVisited] = useState(section === 'data');
+  if (section === 'data' && !visited) setVisited(true);
+  const label = (s: ObjectSection) => (documents && s !== 'structure' ? t(s === 'data' ? 'mongo.documents' : 'mongo.info') : t(`views.${s}`));
   return (
     <>
       <h2>{target.name}</h2>
       <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
       <div className="actions views">
-        {(['data', 'structure'] as const).map((v) => (
-          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>{t(documents && v === 'data' ? 'mongo.documents' : `views.${v}`)}</button>
+        {sections.map((s) => (
+          <button key={s} aria-pressed={section === s} onClick={() => onSection(s)}>{label(s)}</button>
         ))}
       </div>
-      {view === 'data' ? <DataTab target={target} canWrite={canWrite} /> : <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
+      {documents ? (
+        visited && (
+          <div className="section" hidden={section !== 'data'}>
+            <DocumentsTab target={target} userId={userId} canWrite={canWrite} />
+          </div>
+        )
+      ) : (
+        section === 'data' && <DataTab target={target} canWrite={canWrite} />
+      )}
+      {section === 'structure' && <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
+      {section === 'info' && documents && (
+        <InfoTab
+          target={target}
+          canWrite={canWrite}
+          onChanged={onChanged}
+          onOpenSource={(name) => onOpen({ ...target, name, kind: 'collection' })}
+        />
+      )}
     </>
   );
 }

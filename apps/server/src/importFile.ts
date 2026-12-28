@@ -1,5 +1,5 @@
-import { DataError, unsafeInteger, type ImportRow } from '@ologicdb/drivers';
-import { IMPORT_MAX_ROWS, type Scalar } from '@ologicdb/shared';
+import { DataError, type ImportRow } from '@ologicdb/drivers';
+import { IMPORT_MAX_ROWS, unsafeInteger, type Scalar } from '@ologicdb/shared';
 
 /** RFC 4180 : guillemets doublés, retours à la ligne dans les champs. `null` : champ vide non cité. */
 export function parseCsv(text: string): (string | null)[][] {

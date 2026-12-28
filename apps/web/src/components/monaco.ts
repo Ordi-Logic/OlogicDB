@@ -52,4 +52,25 @@ monaco.languages.registerCompletionItemProvider('sql', {
   },
 });
 
+/** Opérateurs et champs proposés dans chaque éditeur JSON ouvert. */
+export const jsonWords = new WeakMap<monaco.editor.ITextModel, string[]>();
+
+monaco.languages.registerCompletionItemProvider('json', {
+  triggerCharacters: ['"', '$', '.'],
+  provideCompletionItems(model, position) {
+    // Le « mot » de Monaco exclut « $ » et le point, qui font partie de ces noms.
+    const before = model.getLineContent(position.lineNumber).slice(0, position.column - 1);
+    const typed = /[$\w.]*$/.exec(before)![0];
+    const range = new monaco.Range(position.lineNumber, position.column - typed.length, position.lineNumber, position.column);
+    return {
+      suggestions: (jsonWords.get(model) ?? []).map((word) => ({
+        label: word,
+        kind: word.startsWith('$') ? monaco.languages.CompletionItemKind.Operator : monaco.languages.CompletionItemKind.Field,
+        insertText: word,
+        range,
+      })),
+    };
+  },
+});
+
 export { monaco };
