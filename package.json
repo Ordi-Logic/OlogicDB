@@ -10,6 +10,9 @@
   "engines": {
     "node": ">=22"
   },
+  "overrides": {
+    "dompurify": "^3.5.2"
+  },
   "scripts": {
     "dev": "npm run dev -w @ologicdb/server & npm run dev -w @ologicdb/web",
     "build": "npm run build -w @ologicdb/web && npm run build -w @ologicdb/server",
