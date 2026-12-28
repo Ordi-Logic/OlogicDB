@@ -11,6 +11,8 @@ export { cellValue } from './mongodb/ejson';
 export { closeMongoClients } from './mongodb/client';
 export { mongoToolsVersion } from './mongodb/backup';
 export { rowKey } from './sql';
+export { diffScript } from './diffSql';
+export { sqlToolsVersion, type ToolEngine } from './sqlBackup';
 
 const factories = { postgres, mysql: mysqlAdapter, mariadb: mysqlAdapter, mssql, sqlite, mongodb };
 

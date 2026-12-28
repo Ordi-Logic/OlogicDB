@@ -21,7 +21,9 @@ import { Preferences } from './Preferences';
 import { QueryTab } from './QueryTab';
 import { DatabasePage as SqlDatabasePage } from './sql/DatabasePage';
 import { ServerPage as SqlServerPage } from './sql/ServerPage';
-import { Tree, type DatabaseTarget, type ObjectSection, type ObjectTarget, type Tool } from './Tree';
+import { CompareTab } from './sql/CompareTab';
+import { DiagramTab } from './sql/DiagramTab';
+import { tools, Tree, type DatabaseTarget, type ObjectSection, type ObjectTarget, type Tool } from './Tree';
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
@@ -31,6 +33,8 @@ type Tab = { id: string; title: string; connectionId: string } & (
   | { kind: 'object'; target: ObjectTarget; section: ObjectSection }
   | { kind: 'query'; target: DatabaseTarget; initial?: string }
   | { kind: 'builder'; target: DatabaseTarget }
+  | { kind: 'diagram'; target: DatabaseTarget }
+  | { kind: 'compare'; target: DatabaseTarget }
   | { kind: 'admin'; target: DatabaseTarget }
   | { kind: 'server'; target: DatabaseTarget }
   | { kind: 'database'; target: DatabaseTarget }
@@ -138,8 +142,7 @@ export function Shell({ user }: { user: User }) {
   const severalDatabases = new Set(visible.filter((x) => x.kind === 'object').map((x) => JSON.stringify([x.connectionId, x.target.database]))).size > 1;
   const tabTitle = (tab: Tab) => (tab.kind === 'object' && severalDatabases ? `${tab.title} · ${tab.target.database}` : tab.title);
   const canQuery = (id: string) => !!connections.data?.find((c) => c.id === id)?.canQuery;
-  const toolsFor = (id: string): Tool[] =>
-    (['query', 'builder', 'admin'] as const).filter((tool) => (tool === 'query' ? canQuery(id) : tool === 'builder' || user.role !== 'reader'));
+  const toolsFor = (target: DatabaseTarget) => tools(target.engine, canQuery(target.connectionId), user.role !== 'reader');
 
   return (
     <div className="shell" style={{ gridTemplateColumns: collapsed ? '48px 0 minmax(0, 1fr)' : `${width}px 5px minmax(0, 1fr)` }}>
@@ -274,8 +277,9 @@ export function Shell({ user }: { user: User }) {
             {tab.kind === 'database' && tab.target.engine !== 'mongodb' && (
               <SqlDatabasePage
                 target={tab.target}
-                tools={toolsFor(tab.connectionId)}
+                tools={toolsFor(tab.target)}
                 canWrite={user.role !== 'reader'}
+                isAdmin={user.role === 'admin'}
                 onTool={(tool) => openTool(tool, tab.target)}
                 onOpen={openObject}
                 onChanged={(op) => changed(tab.connectionId, tab.target.database, op)}
@@ -296,6 +300,10 @@ export function Shell({ user }: { user: User }) {
             )}
             {tab.kind === 'query' && (
               <QueryTab target={tab.target} initial={tab.initial} assistant={!!connections.data?.find((c) => c.id === tab.connectionId)?.assistant} />
+            )}
+            {tab.kind === 'diagram' && <DiagramTab target={tab.target} onOpen={openObject} />}
+            {tab.kind === 'compare' && (
+              <CompareTab target={tab.target} connections={connections.data ?? []} onOpenScript={(target, script) => openTool('query', target, script)} />
             )}
             {tab.kind === 'builder' && (
               <BuilderTab target={tab.target} canQuery={canQuery(tab.connectionId)} onOpenQuery={(text) => openTool('query', tab.target, text)} />

@@ -339,3 +339,11 @@ export const mongoAggregateSchema = z.object({
 });
 export const mongoFilterSaveSchema = z.object({ ...mongoTarget, filter: pipelineText, label: z.string().trim().min(1).max(80).optional() });
 export const mongoFavoriteSchema = z.object({ ...mongoTarget, pipeline: pipelineText, label: z.string().trim().min(1).max(80) });
+
+const sqlDatabase = z.string().min(1).max(128);
+/** `confirm` : nom de la base, exigé pour remplacer son contenu. */
+export const sqlRestoreSchema = z.object({ db: sqlDatabase, replace: z.enum(['0', '1']).default('0'), confirm: z.string().optional() });
+/** Chemin absolu d'un fichier `.bak` sur le serveur SQL (Linux, Windows ou partage réseau). */
+const serverFile = z.string().max(260).regex(/^(\/|[A-Za-z]:\\|\\\\)[^\0\r\n]*\.bak$/i);
+export const serverBackupSchema = z.object({ db: sqlDatabase, path: serverFile });
+export const serverRestoreSchema = serverBackupSchema.extend({ replace: z.boolean().default(false), confirm: z.string().optional() });

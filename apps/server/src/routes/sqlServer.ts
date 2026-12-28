@@ -49,6 +49,15 @@ export function sqlServerRoutes(app: FastifyInstance, ctx: AppContext, { authori
     return { ok: true };
   });
 
+  // Lecture de la structure : ouverte à tous ceux qui ont la connexion.
+  app.get<Id>(`${BASE}/diagram`, async (req) => {
+    const user = await requireUser(ctx, req);
+    const adapter = open(await authorized(req, user), { timeoutMs: 60_000 });
+    const { db } = z.object({ db: z.string().min(1) }).parse(req.query);
+    if (!adapter.schema) throw new HttpError(400, 'unsupported_operation');
+    return remote(() => adapter.schema!(db));
+  });
+
   app.get<Id>(`${BASE}/tables`, async (req) => {
     const { adapter } = await access(req);
     const { db } = z.object({ db: z.string().min(1) }).parse(req.query);

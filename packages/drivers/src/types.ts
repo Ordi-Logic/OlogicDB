@@ -1,5 +1,5 @@
 import type { Readable } from 'node:stream';
-import type { AdminOp, MongoAccount, MongoAccountOp, MongoTrash, MongoRestoreReport, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, SqlDatabaseInfo, SqlServerInfo, SqlSession, SqlTableStats, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { AdminOp, MongoAccount, MongoAccountOp, MongoTrash, MongoRestoreReport, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, SqlDatabaseInfo, SqlServerInfo, SqlSession, SqlTableStats, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, DatabaseSchema, ObjectDescription, SqlPlan, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -200,11 +200,32 @@ export interface ServerAccess {
 /** Au-delà, les bases restantes d'un serveur sont listées sans nombre de tables. */
 export const TABLE_COUNT_MAX = 50;
 
+/** Sauvegarde et restauration d'une base SQL sous forme de fichier. */
+export interface BackupAccess {
+  /** Extension du fichier produit. */
+  extension: 'dump' | 'sql' | 'db';
+  /** `tools` : dossier des outils, sinon ceux du PATH ; `dir` : où écrire un fichier temporaire. */
+  dump(database: string, options: { tools?: string; dir: string }): Promise<Readable>;
+  restore(database: string, file: string, options: { replace: boolean; tools?: string }): Promise<void>;
+}
+
+/** SQL Server ne sauvegarde que sur ses propres disques. */
+export interface ServerBackupAccess {
+  backup(database: string, file: string): Promise<void>;
+  restore(database: string, file: string, options: { replace: boolean }): Promise<void>;
+}
+
 export interface Adapter extends DataAccess, QueryAccess, AdminAccess {
   documents?: DocumentAccess;
+  backup?: BackupAccess;
+  serverBackup?: ServerBackupAccess;
   server?: ServerAccess;
   /** Tables et vues d'une base SQL, avec leurs tailles. */
   tableStats?(database: string): Promise<SqlTableStats[]>;
+  /** Structure de toutes les tables d'une base SQL. */
+  schema?(database: string): Promise<DatabaseSchema>;
+  /** Plan estimé d'une instruction SQL, qui n'est pas exécutée. */
+  explain?(database: string, text: string, signal?: AbortSignal): Promise<SqlPlan>;
   /** Retourne la version du serveur. */
   test(): Promise<string>;
   listDatabases(): Promise<string[]>;
@@ -217,7 +238,7 @@ export const TIMEOUT_MS = 10_000;
 
 export class NotFoundError extends Error {}
 
-export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled' | 'unsupported_operation' | 'invalid_import' | 'restore_conflict' | 'invalid_archive' | 'tool_failed';
+export type DataErrorCode = 'row_not_found' | 'conflict' | 'not_editable' | 'invalid_column' | 'invalid_document' | 'invalid_query' | 'forbidden_statement' | 'cancelled' | 'unsupported_operation' | 'invalid_import' | 'not_explainable' | 'restore_conflict' | 'backup_exists' | 'invalid_archive' | 'tool_failed';
 export class DataError extends Error {
   constructor(public code: DataErrorCode, public detail?: string) {
     super(code);

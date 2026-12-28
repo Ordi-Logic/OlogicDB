@@ -174,6 +174,24 @@ describe.each(stores)('API avec configuration $type', (store) => {
       await call('DELETE', `/api/connections/${other}`, undefined, admin);
     });
 
+    it('réserve la restauration aux administrateurs et la comparaison à qui a les deux connexions', async () => {
+      await call('PATCH', `/api/users/${readerId}`, { role: 'editor' }, admin);
+      const sql = `/api/connections/${connectionId}/sql`;
+      expect((await call('GET', `${sql}/backup/support`, undefined, reader)).body).toEqual({ mode: 'file' });
+      expect((await call('POST', `${sql}/restore?db=main`, {}, reader)).status).toBe(403);
+      expect((await call('POST', `${sql}/server-backup`, { db: 'main', path: '/tmp/x.bak' }, reader)).status).toBe(403);
+      expect((await call('POST', `${sql}/server-backup`, { db: 'main', path: '/tmp/x.bak' }, admin)).body.error).toBe('unsupported_operation');
+      expect((await call('POST', `${sql}/server-backup`, { db: 'main', path: 'relatif.bak' }, admin)).body.error).toBe('invalid_input');
+
+      const hidden = (await call('POST', '/api/connections', { name: 'Autre', engine: 'sqlite', file: 'shop.db', userIds: [] }, admin)).body.id;
+      const compare = (target: string, cookie: string) =>
+        call('GET', `/api/compare?source=${connectionId}&sourceDb=main&target=${target}&targetDb=main`, undefined, cookie);
+      expect((await compare(hidden, reader)).status).toBe(404);
+      expect((await compare(hidden, admin)).body).toEqual({ differences: [], script: '', truncated: false });
+      await call('DELETE', `/api/connections/${hidden}`, undefined, admin);
+      await call('PATCH', `/api/users/${readerId}`, { role: 'reader' }, admin);
+    });
+
     it('réserve les requêtes libres d’un lecteur à un compte en lecture seule', async () => {
       const base = `/api/connections/${connectionId}`;
       await call('PATCH', `/api/users/${readerId}`, { role: 'reader' }, admin);

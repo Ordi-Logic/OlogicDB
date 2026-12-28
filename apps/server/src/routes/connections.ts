@@ -13,10 +13,12 @@ import { resolveSqlitePath } from '../sqlitePath';
 import type { StoredConnection, StoredUser } from '../store';
 import { adminRoutes } from './admin';
 import { assistantRoutes } from './ai';
+import { compareRoutes } from './compare';
 import { dataRoutes } from './data';
 import { mongoRoutes } from './mongo';
 import { mongoServerRoutes } from './mongoServer';
 import { queryRoutes } from './query';
+import { sqlBackupRoutes } from './sqlBackup';
 import { sqlServerRoutes } from './sqlServer';
 
 const publicConnection = ({ passwordEnc, readPasswordEnc, uriEnc: _, ...c }: StoredConnection, uri: string): Connection => ({
@@ -97,8 +99,10 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   }
 
   /** Connexion demandée, si l'utilisateur y a droit. */
-  async function authorized(req: FastifyRequest<Id>, user: StoredUser): Promise<StoredConnection> {
-    const connection = await ctx.repo().getConnection(req.params.id);
+  const authorized = (req: FastifyRequest<Id>, user: StoredUser) => accessible(req.params.id, user);
+
+  async function accessible(id: string, user: StoredUser): Promise<StoredConnection> {
+    const connection = await ctx.repo().getConnection(id);
     // Même réponse pour « inexistante » et « non autorisée ».
     if (!connection || !canAccess(user, connection)) throw new HttpError(404, 'not_found');
     return connection;
@@ -157,13 +161,16 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
 
   const query = z.object({ db: z.string().min(1), schema: z.string().optional(), name: z.string().optional() });
 
-  dataRoutes(app, ctx, { authorized, open });
-  mongoRoutes(app, ctx, { authorized, open });
-  mongoServerRoutes(app, ctx, { authorized, open });
-  sqlServerRoutes(app, ctx, { authorized, open });
-  queryRoutes(app, ctx, { authorized, open });
-  assistantRoutes(app, ctx, { authorized, open });
-  adminRoutes(app, ctx, { authorized, open });
+  const access = { authorized, open, connection: accessible };
+  dataRoutes(app, ctx, access);
+  mongoRoutes(app, ctx, access);
+  mongoServerRoutes(app, ctx, access);
+  sqlServerRoutes(app, ctx, access);
+  queryRoutes(app, ctx, access);
+  assistantRoutes(app, ctx, access);
+  adminRoutes(app, ctx, access);
+  compareRoutes(app, ctx, access);
+  sqlBackupRoutes(app, ctx, access);
 
   app.get<Id>('/api/connections/:id/databases', async (req) => {
     const adapter = await explore(req);

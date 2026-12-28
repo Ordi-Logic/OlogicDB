@@ -4,6 +4,9 @@ import { cancellable, collector, numberOrNull, queryTimeout, sessionId, toTables
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { sqlAdmin } from './adminSql';
+import { explainable, mysqlPlan } from './plan';
+import { mysqlBackup } from './sqlBackup';
+import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
 import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
@@ -30,23 +33,37 @@ const dialect: Dialect = {
   insertDefaults: (table) => `insert into ${table} () values ()`,
 };
 
+function mysqlDefault(type: string, value: string, extra: string): string {
+  if (/^current_timestamp/i.test(value)) return value;
+  // Une expression : ses apostrophes arrivent échappées.
+  if (extra.includes('DEFAULT_GENERATED')) return `(${value.replaceAll("\\'", "'")})`;
+  if (/^(tinyint|smallint|mediumint|int|bigint|decimal|float|double|bit)/i.test(type)) return value;
+  return dialect.literal!(value);
+}
+
 function describer(engine: ConnectionConfig['engine']) {
   return async (exec: Exec, { database, name }: ObjectRef): Promise<ObjectDescription> => {
     const q = async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[];
-    const raw = await q<{ name: string; type: string; nullable: string; def: string | null; k: string }>(
-      `select column_name as name, column_type as type, is_nullable as nullable, column_default as def, column_key as k
+    const raw = await q<{ name: string; type: string; nullable: string; def: string | null; k: string; extra: string }>(
+      `select column_name as name, column_type as type, is_nullable as nullable, column_default as def, column_key as k, extra as extra
          from information_schema.columns where table_schema = ? and table_name = ? order by ordinal_position`,
       [database, name],
     );
     if (!raw.length) throw new NotFoundError(name);
-    const columns: ColumnInfo[] = raw.map((c) => ({
-      name: c.name,
-      type: c.type,
-      nullable: c.nullable === 'YES',
+    const columns: ColumnInfo[] = raw.map((c) => {
       // MariaDB renvoie le texte 'NULL' pour l'absence de valeur par défaut.
-      default: engine === 'mariadb' && c.def === 'NULL' ? null : c.def,
-      primaryKey: c.k === 'PRI',
-    }));
+      const value = engine === 'mariadb' && c.def === 'NULL' ? null : c.def;
+      return {
+        name: c.name,
+        type: c.type,
+        nullable: c.nullable === 'YES',
+        default: value,
+        primaryKey: c.k === 'PRI',
+        ...(c.extra.includes('auto_increment') ? { autoIncrement: true } : {}),
+        // MariaDB donne du SQL ; MySQL donne la valeur brute, à citer.
+        ...(engine === 'mysql' && value !== null ? { defaultSql: mysqlDefault(c.type, value, c.extra) } : {}),
+      };
+    });
 
     const stats = await q<{ name: string; col: string | null; nonUnique: number }>(
       `select index_name as name, column_name as col, non_unique as nonUnique
@@ -60,9 +77,9 @@ function describer(engine: ConnectionConfig['engine']) {
       (acc, r) => acc.columns.push(r.col ?? '(expression)'),
     );
 
-    const usage = await q<{ name: string; type: string; col: string; refTable: string | null; refColumn: string | null }>(
+    const usage = await q<{ name: string; type: string; col: string; refSchema: string | null; refTable: string | null; refColumn: string | null }>(
       `select tc.constraint_name as name, tc.constraint_type as type, k.column_name as col,
-              k.referenced_table_name as refTable, k.referenced_column_name as refColumn
+              k.referenced_table_schema as refSchema, k.referenced_table_name as refTable, k.referenced_column_name as refColumn
          from information_schema.table_constraints tc
          join information_schema.key_column_usage k
            on k.constraint_schema = tc.constraint_schema and k.constraint_name = tc.constraint_name
@@ -78,7 +95,7 @@ function describer(engine: ConnectionConfig['engine']) {
         name: r.name,
         kind: kinds[r.type] ?? 'check',
         columns: [],
-        ...(r.refTable ? { refTable: r.refTable, refColumns: [] } : {}),
+        ...(r.refTable ? { ...(r.refSchema && r.refSchema !== database ? { refSchema: r.refSchema } : {}), refTable: r.refTable, refColumns: [] } : {}),
       }),
       (acc, r) => {
         acc.columns.push(r.col);
@@ -230,6 +247,25 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
       }
     },
 
+    backup: mysqlBackup(config),
+
+    async explain(database, text, signal) {
+      const statement = explainable(text);
+      // Une seule instruction par requête : le pilote n'active pas `multipleStatements`.
+      const conn = await connect(database);
+      try {
+        const cancel = async () => {
+          const other = await connect();
+          await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
+        };
+        const [rows] = await cancellable(signal, cancel, () => conn.query({ sql: `explain format=json ${statement}`, timeout }));
+        const raw = String(Object.values((rows as Record<string, unknown>[])[0]!)[0]);
+        return { nodes: mysqlPlan(JSON.parse(raw)), raw };
+      } finally {
+        await conn.end().catch(() => conn.destroy());
+      }
+    },
+
     server: {
       databases: () =>
         fresh(async (q) =>
@@ -274,6 +310,16 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
         await run((q) => q(`kill query ${thread}`));
       },
     },
+
+    schema: (database) =>
+      session(database, false, async (exec) => {
+        const { rows } = await exec(
+          `select table_name as n, table_type like '%VIEW' as view
+             from information_schema.tables where table_schema = ? order by 1`,
+          [database],
+        );
+        return readSchema(rows as unknown as CatalogObject[], (ref) => describe(exec, { database, ...ref }));
+      }),
 
     tableStats: (database) =>
       fresh(async (q) =>

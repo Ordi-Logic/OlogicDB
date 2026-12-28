@@ -270,3 +270,31 @@ progress { width: 100%; }
 .metric svg { width: 100%; height: 30px; }
 .metric polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .uri { word-break: break-all; font-family: monospace; }
+
+.page.object > .diagram { flex: 1; flex-shrink: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.diagram p { margin: 0; }
+.diagram-canvas { flex: 1; min-height: 320px; width: 100%; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); cursor: grab; touch-action: none; user-select: none; }
+.diagram-table { cursor: pointer; }
+.diagram-box { fill: var(--surface); stroke: var(--border); stroke-width: 1.5; }
+.diagram-table:hover .diagram-box, .diagram-table:focus-visible .diagram-box { stroke: var(--accent); stroke-width: 2; }
+.diagram-table:focus-visible { outline: none; }
+.diagram-rule { stroke: var(--border); }
+.diagram-title { fill: var(--text); font-size: 13px; font-weight: 700; }
+.diagram-column { fill: var(--text); font-size: 12px; }
+.diagram-primary { font-weight: 700; }
+.diagram-foreign { fill: var(--accent); }
+.diagram-type { fill: var(--muted); font-size: 11px; }
+.diagram-link { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.diagram-link:hover { stroke: var(--accent); stroke-width: 3; }
+.diagram-arrow { fill: var(--muted); }
+
+.compare { display: flex; flex-direction: column; gap: 8px; }
+.compare p { margin: 0; }
+.compare-sides { display: flex; flex-wrap: wrap; gap: 12px; }
+.compare-sides fieldset { flex: 1; min-width: 240px; max-width: 420px; display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--border); border-radius: 10px; }
+.compare-sides select { width: 100%; }
+
+.plan { overflow: auto; }
+.plan ul { list-style: none; margin: 0; padding-left: 16px; border-left: 1px solid var(--border); }
+.plan li { padding: 2px 0; }
+.plan small { margin-left: 8px; }
