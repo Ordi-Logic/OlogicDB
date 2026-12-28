@@ -16,10 +16,12 @@ export interface ObjectTarget {
   schema?: string;
   name: string;
   kind: DbObject['kind'];
+  /** Bucket GridFS, désigné par sa collection `.files`. */
+  bucket?: boolean;
 }
 
 /** `structure` : moteurs SQL ; `aggregate`, `index` et `info` : MongoDB. */
-export type ObjectSection = 'data' | 'structure' | 'aggregate' | 'index' | 'info';
+export type ObjectSection = 'files' | 'data' | 'structure' | 'aggregate' | 'index' | 'schema' | 'validation' | 'info';
 
 export interface DatabaseTarget {
   connectionId: string;

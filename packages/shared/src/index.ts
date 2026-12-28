@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, DEFAULT_ROLES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, MAX_SELECTION, ROLES, THEMES } from './model';
+import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, BULK_OPS, CONVERT_TYPES, DEFAULT_ROLES, ENGINES, FILE_SORTS, FILTER_OPS, GRANT_LEVELS, GRANULARITIES, IMPORT_MAX_SIZE, VALIDATION_ACTIONS, VALIDATION_LEVELS, LANGUAGES, MAX_SELECTION, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -138,7 +138,21 @@ const password = z.string().min(8).max(128).refine((s) => !s.includes('\0'), 'pa
 export const adminOpSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('createDatabase'), name: newName, collection: newName.optional() }),
   z.object({ kind: z.literal('dropDatabase'), name: existing }),
-  z.object({ kind: z.literal('createTable'), ...object, name: newName, columns: z.array(columnSpec).max(200) }),
+  z.object({
+    kind: z.literal('createTable'), ...object, name: newName, columns: z.array(columnSpec).max(200),
+    options: z.object({
+      capped: z.object({ size: z.number().int().min(1), max: z.number().int().min(1).optional() }).optional(),
+      timeseries: z.object({
+        timeField: existing, metaField: existing.optional(), granularity: z.enum(GRANULARITIES).optional(), expireAfterSeconds: z.number().int().min(1).optional(),
+      }).optional(),
+      validator: z.string().max(100_000).optional(),
+      gridfs: z.boolean().optional(),
+    }).optional(),
+  }),
+  z.object({
+    kind: z.literal('setValidation'), ...object, validator: z.string().trim().min(1).max(100_000),
+    level: z.enum(VALIDATION_LEVELS), action: z.enum(VALIDATION_ACTIONS),
+  }),
   z.object({ kind: z.literal('renameTable'), ...object, to: newName }),
   z.object({ kind: z.literal('truncateTable'), ...object }),
   z.object({ kind: z.literal('dropTable'), ...object }),
@@ -251,15 +265,68 @@ export const mongoFindSchema = z.object({
   offset: z.number().int().min(0).default(0),
   after: z.string().max(10_000).optional(),
 });
-export const mongoCountSchema = z.object({ ...mongoTarget, filter: mongoFilter });
-export const mongoExportSchema = z.object({ ...mongoTarget, filter: mongoFilter, sort: mongoSort, format: z.enum(['csv', 'json']) });
-
 const mongoKeys = z.array(z.object({ _id: z.string().max(10_000) })).min(1).max(MAX_SELECTION);
+const selection = { filter: mongoFilter.optional(), keys: mongoKeys.optional() };
+const bulkChange = z.object({
+  op: z.enum(BULK_OPS),
+  field: z.string().min(1).max(1024),
+  to: z.string().min(1).max(1024).optional(),
+  value: z.string().max(1_000_000).optional(),
+  type: z.enum(CONVERT_TYPES).optional(),
+});
+export const mongoAffectedSchema = z.object({ ...mongoTarget, ...selection, change: bulkChange.optional() });
+export const mongoJobSchema = mongoAffectedSchema.extend({
+  /** Nombre annoncé par l'aperçu : la tâche est refusée s'il a changé. */
+  expected: z.number().int().min(0),
+  /** Nom de la collection retapé, exigé pour la supprimer en entier. */
+  confirm: z.string().optional(),
+});
+export const mongoImportSchema = z.object({
+  ...mongoTarget,
+  format: z.enum(['json', 'ndjson', 'csv']).optional(),
+  content: z.string().min(1).max(IMPORT_MAX_SIZE),
+  stopOnError: z.boolean().default(true),
+  preview: z.boolean().default(false),
+});
+const bucket = { db: database, name: existing };
+const fileKey = z.object({ _id: z.string().max(10_000) });
+export const gridfsListSchema = z.object({
+  ...bucket, search: z.string().max(200).default(''), sort: z.enum(FILE_SORTS).default('uploadDate'), dir: z.enum(['asc', 'desc']).default('desc'),
+  offset: z.coerce.number().int().min(0).default(0), limit: z.coerce.number().int().min(1).max(500).default(50),
+});
+export const gridfsUploadSchema = z.object({ ...bucket, filename: z.string().min(1).max(255) });
+export const gridfsDownloadSchema = z.object({ ...bucket, id: z.string().max(10_000), preview: z.enum(['0', '1']).default('0') });
+export const gridfsUpdateSchema = z.object({ ...bucket, key: fileKey, filename: z.string().min(1).max(255).optional(), metadata: z.string().max(100_000).optional() });
+export const gridfsDeleteSchema = z.object({ ...bucket, keys: z.array(fileKey).min(1).max(MAX_SELECTION) });
+export const gridfsOrphansSchema = z.object({ ...bucket, remove: z.boolean().default(false) });
+const roleRefs = z.array(z.object({ role: existing, db: database })).max(100);
+const accountName = { db: database, user: newName };
+const roleName = { db: database, role: newName };
+const accountPassword = z.string().min(8).max(128).refine((s) => !s.includes('\0'), 'password');
+export const mongoAccountSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('createUser'), ...accountName, password: accountPassword, roles: roleRefs }),
+  z.object({ kind: z.literal('updateUser'), ...accountName, password: accountPassword.optional(), roles: roleRefs.optional() }),
+  z.object({ kind: z.literal('dropUser'), ...accountName }),
+  z.object({ kind: z.literal('createRole'), ...roleName, roles: roleRefs, privileges: z.string().max(100_000) }),
+  z.object({ kind: z.literal('updateRole'), ...roleName, roles: roleRefs, privileges: z.string().max(100_000) }),
+  z.object({ kind: z.literal('dropRole'), ...roleName }),
+]);
+export const mongoExplainSchema = z.object({ ...mongoTarget, filter: mongoFilter, sort: mongoSort });
+export const mongoCountSchema = z.object({ ...mongoTarget, filter: mongoFilter });
+export const mongoExportSchema = z.object({ ...mongoTarget, filter: mongoFilter, sort: mongoSort, format: z.enum(['csv', 'json', 'ndjson']) });
+
 const fieldPath = z.string().min(1).max(1024);
 export const mongoModifySchema = z
   .object({ ...mongoTarget, keys: mongoKeys, set: z.object({ path: fieldPath, value: z.string().max(1_000_000) }).optional(), unset: fieldPath.optional() })
   .refine((m) => !!m.set !== (m.unset !== undefined), 'set');
 export const mongoDeleteSchema = z.object({ ...mongoTarget, keys: mongoKeys });
 const pipelineText = z.string().trim().min(1).max(100_000);
-export const mongoAggregateSchema = z.object({ ...mongoTarget, pipeline: pipelineText, limit: z.number().int().min(1).max(10_000).default(1000) });
+export const mongoAggregateSchema = z.object({
+  ...mongoTarget,
+  pipeline: pipelineText,
+  limit: z.number().int().min(1).max(10_000).default(1000),
+  /** Aperçu d'une étape : les écritures sont retirées et le résultat réduit. */
+  preview: z.boolean().default(false),
+});
+export const mongoFilterSaveSchema = z.object({ ...mongoTarget, filter: pipelineText, label: z.string().trim().min(1).max(80).optional() });
 export const mongoFavoriteSchema = z.object({ ...mongoTarget, pipeline: pipelineText, label: z.string().trim().min(1).max(80) });

@@ -6,7 +6,11 @@ import { AdminDialog, type AdminRequest } from './AdminDialog';
 import { useTranslation } from 'react-i18next';
 import { DataTab } from './DataTab';
 import { AggregateTab } from './mongo/AggregateTab';
+import { BucketInfo } from './mongo/BucketInfo';
+import { FilesTab } from './mongo/FilesTab';
 import { IndexesTab } from './mongo/IndexesTab';
+import { SchemaTab } from './mongo/SchemaTab';
+import { ValidationTab } from './mongo/ValidationTab';
 import { DocumentsTab } from './mongo/DocumentsTab';
 import { InfoTab } from './mongo/InfoTab';
 import { describeQuery, type ObjectSection, type ObjectTarget } from './Tree';
@@ -135,17 +139,21 @@ interface PageProps {
 export function ObjectPage({ target, userId, section, onSection, canWrite, onChanged, onOpen }: PageProps) {
   const { t } = useTranslation();
   const { documents } = CAPABILITIES[target.engine];
+  const bucket = target.bucket ? target.name.slice(0, -6) : null;
   const sections: ObjectSection[] = !documents
     ? ['data', 'structure']
-    : target.kind === 'view' ? ['data', 'aggregate', 'info'] : ['data', 'aggregate', 'index', 'info'];
+    : bucket !== null ? ['files', 'index', 'info']
+    : target.kind === 'view' ? ['data', 'aggregate', 'schema', 'info'] : ['data', 'aggregate', 'index', 'schema', 'validation', 'info'];
+  /** Filtre demandé par l'onglet Schéma. */
+  const [filter, setFilter] = useState<{ text: string }>();
   // Une fois chargés, documents et agrégation restent montés : filtre, page et pipeline survivent aux autres sections.
   const [visited, setVisited] = useState<ReadonlySet<ObjectSection>>(() => new Set([section]));
   if (!visited.has(section)) setVisited(new Set([...visited, section]));
-  const names = { data: 'mongo.documents', aggregate: 'mongo.aggregation', index: 'mongo.index', info: 'mongo.info', structure: 'views.structure' };
+  const names = { files: 'mongo.files.title', data: 'mongo.documents', aggregate: 'mongo.aggregation', index: 'mongo.index', schema: 'mongo.schema', validation: 'mongo.validation', info: 'mongo.info', structure: 'views.structure' };
   const label = (s: ObjectSection) => t(documents ? names[s] : `views.${s}`);
   return (
     <>
-      <h2>{target.name}</h2>
+      <h2>{bucket ?? target.name}</h2>
       <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
       <div className="actions views">
         {sections.map((s) => (
@@ -156,7 +164,7 @@ export function ObjectPage({ target, userId, section, onSection, canWrite, onCha
         <>
           {visited.has('data') && (
             <div className="section" hidden={section !== 'data'}>
-              <DocumentsTab target={target} userId={userId} canWrite={canWrite} />
+              <DocumentsTab target={target} userId={userId} canWrite={canWrite} filter={filter} />
             </div>
           )}
           {visited.has('aggregate') && (
@@ -164,7 +172,19 @@ export function ObjectPage({ target, userId, section, onSection, canWrite, onCha
               <AggregateTab target={target} userId={userId} />
             </div>
           )}
-          {section === 'index' && <IndexesTab target={target} canWrite={canWrite} onChanged={onChanged} />}
+          {bucket !== null && section === 'files' && <FilesTab target={target} bucket={bucket} canWrite={canWrite} />}
+          {bucket === null && section === 'index' && <IndexesTab target={target} canWrite={canWrite} onChanged={onChanged} />}
+          {bucket !== null && section === 'index' && [target.name, `${bucket}.chunks`].map((name) => (
+            <div key={name}>
+              <h3>{name}</h3>
+              <IndexesTab target={{ ...target, name }} canWrite={canWrite} onChanged={onChanged} />
+            </div>
+          ))}
+          {bucket !== null && section === 'info' && <BucketInfo target={target} bucket={bucket} canWrite={canWrite} onChanged={onChanged} />}
+          {section === 'schema' && (
+            <SchemaTab target={target} onFilter={(text) => { setFilter({ text }); onSection('data'); }} />
+          )}
+          {section === 'validation' && <ValidationTab target={target} canWrite={canWrite} onChanged={onChanged} />}
         </>
       ) : (
         <>
@@ -172,7 +192,7 @@ export function ObjectPage({ target, userId, section, onSection, canWrite, onCha
           {section === 'structure' && <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
         </>
       )}
-      {section === 'info' && documents && (
+      {section === 'info' && documents && bucket === null && (
         <InfoTab
           target={target}
           canWrite={canWrite}

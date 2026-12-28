@@ -7,6 +7,7 @@ import type { Adapter, ConnectionConfig } from './types';
 
 export * from './types';
 export { inferColumns } from './mongodb';
+export { cellValue } from './mongodb/ejson';
 export { closeMongoClients } from './mongodb/client';
 export { rowKey } from './sql';
 

@@ -1,6 +1,7 @@
+import { Readable } from 'node:stream';
 import { Binary, Decimal128, Double, Int32, Long, MongoClient, ObjectId } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { groupCollections, sortCollections } from '@ologicdb/shared/model';
+import { groupCollections, sortCollections, type BulkChange, type CollectionOptions } from '@ologicdb/shared/model';
 import { closeMongoClients, createAdapter, type Adapter, type ConnectionConfig } from '../src';
 import { parse, stringify } from '../src/mongodb/ejson';
 
@@ -286,6 +287,117 @@ describe.runIf(IT).each(targets)('mongodb, $name', ({ config, url }) => {
     const where = '[{"$match": {"$where": "true"}}]';
     await expect(run({ kind: 'updateView', name: 'vue_modif', source: 'types', definition: where })).rejects.toMatchObject({ code: 'forbidden_statement' });
     await expect(run({ kind: 'createView', name: 'autre', source: 'types', definition: where })).rejects.toMatchObject({ code: 'forbidden_statement' });
+  });
+
+  it('modifie et supprime en lot, sur un filtre', async () => {
+    const lot = { database: DB, name: 'lot' };
+    const rows = client.db(DB).collection('lot');
+    await rows.insertMany([{ n: 1, t: ' Ab ', tags: ['x'] }, { n: 2, t: 'cd' }, { n: 3 }]);
+    const user = { admin: false, write: true };
+    const apply = async (change: BulkChange | undefined, filter = '') => {
+      const progress: number[] = [];
+      const { count } = await adapter.documents!.affected(lot, { filter }, change, user);
+      const done = await adapter.documents!.batch(lot, { filter }, change, user, { signal: new AbortController().signal, progress: (d) => progress.push(d) });
+      expect(done).toBe(count);
+      return done;
+    };
+    expect(await apply({ op: 'trim', field: 't' })).toBe(2);
+    expect(await apply({ op: 'upper', field: 't' })).toBe(2);
+    expect(await apply({ op: 'default', field: 't', value: '"?"' })).toBe(1);
+    expect(await apply({ op: 'inc', field: 'n', value: '10' }, '{"n": {"$gt": 1}}')).toBe(2);
+    expect(await apply({ op: 'convert', field: 'n', type: 'string' })).toBe(3);
+    expect(await apply({ op: 'copy', field: 'n', to: 'm' })).toBe(3);
+    expect(await apply({ op: 'rename', field: 'm', to: 'k' })).toBe(3);
+    expect(await apply({ op: 'push', field: 'tags', value: '"y"' })).toBe(3);
+    expect(await apply({ op: 'pull', field: 'tags', value: '"x"' })).toBe(3);
+    expect((await rows.find({}, { projection: { _id: 0 } }).sort({ n: 1 }).toArray()).map((d) => [d.n, d.t, d.k, d.tags])).toEqual([
+      ['1', 'AB', '1', ['y']], ['12', 'CD', '12', ['y']], ['13', '?', '13', ['y']],
+    ]);
+    expect(await apply(undefined, '{"n": "12"}')).toBe(1);
+    expect(await rows.countDocuments()).toBe(2);
+    await expect(adapter.documents!.affected(lot, {}, { op: 'unset', field: '_id' }, user)).rejects.toMatchObject({ code: 'invalid_column' });
+    await expect(adapter.documents!.affected(lot, { filter: '{"$where": "true"}' }, undefined, user)).rejects.toMatchObject({ code: 'forbidden_statement' });
+  });
+
+  it('lit en flux sans perte et importe avec un rapport', async () => {
+    const texts: string[] = [];
+    for await (const text of adapter.documents!.stream(ref, { filter: '', sort: [] }, { admin: false, write: false })) texts.push(text);
+    expect(texts).toHaveLength(1);
+    expect(texts[0]).toBe(stringify(parse(texts[0]!), 0));
+    const target = { database: DB, name: 'charge' };
+    const rows = ['{"_id": 1}', '{"_id": 1}', 'pas du json', '{"_id": 2}'].map((document) => ({ document }));
+    expect(await adapter.documents!.load(target, rows, { stopOnError: false })).toMatchObject({ inserted: 2, failed: 2, errors: [{ line: 3 }, { line: 2 }] });
+    await client.db(DB).collection('charge').deleteMany({});
+    expect(await adapter.documents!.load(target, rows, { stopOnError: true })).toMatchObject({ inserted: 1, failed: 1, errors: [{ line: 2 }] });
+    await adapter.documents!.load(target, [{ quand: '2026-01-02T03:04:05Z', jour: '2026-01-02' }], { stopOnError: true });
+    const dated = await client.db(DB).collection('charge').findOne({ quand: { $type: 'date' } });
+    expect(dated!.jour).toBe('2026-01-02');
+  });
+
+  it('explique une requête et propose un index', async () => {
+    const target = { database: DB, name: 'plan' };
+    await client.db(DB).collection('plan').insertMany(Array.from({ length: 50 }, (_, i) => ({ a: i % 5, b: i, c: i })));
+    const query = { filter: '{"a": 1, "c": {"$gt": 10}}', sort: [{ field: 'b', dir: 'desc' as const }] };
+    const before = await adapter.documents!.explain(target, query, { admin: false, write: false });
+    expect(before).toMatchObject({ collectionScan: true, sortInMemory: true, suggestion: [['a', 1], ['b', -1], ['c', 1]] });
+    await client.db(DB).collection('plan').createIndex({ a: 1, b: -1, c: 1 });
+    const after = await adapter.documents!.explain(target, query, { admin: false, write: false });
+    expect(after).toMatchObject({ collectionScan: false, sortInMemory: false, suggestion: null });
+  });
+
+  it('crée des collections avancées, compacte, analyse le schéma et valide', async () => {
+    const make = async (name: string, options: CollectionOptions) => (await adapter.planAdmin(DB, { kind: 'createTable', name, columns: [], options }, { admin: false, write: true })).execute();
+    await make('plafond', { capped: { size: 4096, max: 10 } });
+    await make('releves', { timeseries: { timeField: 'quand', metaField: 'source', granularity: 'hours', expireAfterSeconds: 3600 } });
+    await make('docs', {});
+    await make('seau', { gridfs: true });
+    await make('regle', { validator: '{"$jsonSchema": {"required": ["n"]}}' });
+    const list = (await adapter.documents!.collections(DB)).collections;
+    expect(list.find((c) => c.name === 'plafond')).toMatchObject({ capped: true });
+    expect(list.find((c) => c.name === 'releves')).toMatchObject({ type: 'timeseries' });
+    expect(list.map((c) => c.name)).toEqual(expect.arrayContaining(['seau.files', 'seau.chunks']));
+    await expect(client.db(DB).collection('regle').insertOne({})).rejects.toThrow();
+
+    const regle = { database: DB, name: 'regle' };
+    await run({ kind: 'setValidation', name: 'regle', validator: '{}', level: 'off', action: 'warn' });
+    await client.db(DB).collection('regle').insertMany([{ n: 1, t: ['a', 'b'] }, { n: 'x', t: ['a'] }, {}]);
+    expect((await adapter.documents!.schema(regle)).fields.find((f) => f.path === 'n')).toEqual({ path: 'n', present: 2, types: expect.arrayContaining([['int', 1], ['string', 1]]) });
+    expect(await adapter.documents!.values(regle, 't')).toEqual([{ value: '"a"', count: 2 }, { value: '"b"', count: 1 }]);
+    await expect(run({ kind: 'setValidation', name: 'regle', validator: '{"$where": "1"}', level: 'strict', action: 'error' })).rejects.toMatchObject({ code: 'forbidden_statement' });
+    expect((await adapter.documents!.info(regle)).options).toContain('"off"');
+    // Un jeu de répliques refuse de compacter son primaire sans le forcer.
+    if (!config.port || config.port === 57017) expect((await adapter.documents!.compact(regle)).freed).toBeGreaterThanOrEqual(0);
+  });
+
+  it('gère les fichiers GridFS et leurs morceaux', async () => {
+    const seau = { database: DB, name: 'fichiers' };
+    const chunks = client.db(DB).collection('fichiers.chunks');
+    const content = Buffer.alloc(600_000, 7);
+    await adapter.documents!.upload(seau, 'a.bin', Readable.from([content]));
+    await adapter.documents!.upload(seau, 'Note.txt', Readable.from([Buffer.from('bonjour')]));
+    const list = await adapter.documents!.files(seau, { search: 'note', sort: 'filename', dir: 'asc', offset: 0, limit: 10 });
+    expect(list).toMatchObject({ total: 1, files: [{ filename: 'Note.txt', length: 7 }] });
+    const all = (await adapter.documents!.files(seau, { search: '', sort: 'length', dir: 'desc', offset: 0, limit: 10 })).files;
+    const download = await adapter.documents!.download(seau, all[0]!.key);
+    const parts: Buffer[] = [];
+    for await (const part of download.stream) parts.push(part as Buffer);
+    expect(Buffer.concat(parts).equals(content)).toBe(true);
+    await adapter.documents!.updateFile(seau, all[1]!.key, { filename: 'b.txt', metadata: '{"auteur": "ana", "n": {"$numberLong": "5"}}' });
+    expect((await adapter.documents!.files(seau, { search: 'b.txt', sort: 'filename', dir: 'asc', offset: 0, limit: 10 })).files[0]!.metadata).toContain('$numberLong');
+
+    // Depuis l'onglet Documents de `X.files`, les morceaux partent aussi.
+    await adapter.remove({ database: DB, name: 'fichiers.files' }, all[0]!.key);
+    expect(await chunks.countDocuments()).toBe(1);
+
+    await chunks.insertMany([
+      { _id: ObjectId.createFromTime(Date.now() / 1000 - 7200), files_id: 'perdu', n: 0 },
+      { _id: new ObjectId(), files_id: 'en cours', n: 0 },
+    ]);
+    expect(await adapter.documents!.orphans(seau, false)).toEqual({ count: 1 });
+    expect(await adapter.documents!.orphans(seau, true)).toEqual({ count: 1 });
+    expect(await chunks.countDocuments()).toBe(2);
+    expect(await adapter.documents!.removeFiles(seau, [all[1]!.key])).toBe(1);
+    expect(await chunks.countDocuments()).toBe(1);
   });
 
   it('importe un grand entier de CSV en Long', async () => {

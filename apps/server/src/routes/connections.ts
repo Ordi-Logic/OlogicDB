@@ -15,6 +15,7 @@ import { adminRoutes } from './admin';
 import { assistantRoutes } from './ai';
 import { dataRoutes } from './data';
 import { mongoRoutes } from './mongo';
+import { mongoServerRoutes } from './mongoServer';
 import { queryRoutes } from './query';
 
 const publicConnection = ({ passwordEnc, readPasswordEnc, uriEnc: _, ...c }: StoredConnection, uri: string): Connection => ({
@@ -157,6 +158,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
 
   dataRoutes(app, ctx, { authorized, open });
   mongoRoutes(app, ctx, { authorized, open });
+  mongoServerRoutes(app, ctx, { authorized, open });
   queryRoutes(app, ctx, { authorized, open });
   assistantRoutes(app, ctx, { authorized, open });
   adminRoutes(app, ctx, { authorized, open });

@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { Cell, DataPage, Scalar, Values } from '@ologicdb/shared/model';
+import { unsafeInteger, type Cell, type DataPage, type Scalar, type Values } from '@ologicdb/shared/model';
 import { cellText } from './CellValue';
 import { Modal } from './Modal';
+import { DocumentForm, type Schema } from './mongo/DocumentForm';
+import type { Json } from './mongo/format';
 import { ErrorMessage } from './ui';
 
 /** Fenêtre d'édition : enregistrer ou annuler. */
@@ -99,9 +101,23 @@ function newObjectId(): string {
   return Math.floor(Date.now() / 1000).toString(16).padStart(8, '0') + [...random].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-export function DocumentEditor({ initial, onSave, ...modal }: Common & { initial: string; onSave: (document: string) => void }) {
+/** Lecture pour le formulaire : null si le texte n'est pas un document lisible sans perte. */
+function asForm(text: string): Json | null {
+  if (unsafeInteger(text)) return null;
+  try {
+    const value = JSON.parse(text) as unknown;
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** JSON, et pour MongoDB (`form`) un formulaire typé aidé par le schéma de validation. */
+export function DocumentEditor({ initial, onSave, form, ...modal }: Common & { initial: string; onSave: (document: string) => void; form?: { schema?: Schema } }) {
   const { t } = useTranslation();
   const [text, setText] = useState(initial);
+  const [asTree, setAsTree] = useState(false);
+  const parsed = asTree ? asForm(text) : null;
   const area = useRef<HTMLTextAreaElement>(null);
   // Remplace la sélection ; Ctrl+Z l'annule comme une saisie.
   const insert = (value: string) => {
@@ -112,11 +128,23 @@ export function DocumentEditor({ initial, onSave, ...modal }: Common & { initial
   };
   return (
     <Editor {...modal} onSubmit={() => onSave(text)}>
+      {form && (
+        <div className="actions">
+          <button type="button" className="toggle-button" aria-pressed={!parsed} onClick={() => setAsTree(false)}>JSON</button>
+          <button type="button" className="toggle-button" aria-pressed={!!parsed} disabled={!asForm(text)} onClick={() => setAsTree(true)}>{t('mongo.form')}</button>
+        </div>
+      )}
+      {parsed ? (
+        <DocumentForm value={parsed} schema={form?.schema} onChange={(v) => setText(JSON.stringify(v, null, 2))} />
+      ) : (
+      <>
       <div className="actions">
         <button type="button" onClick={() => insert(`{"$oid": "${newObjectId()}"}`)}>{t('mongo.insertObjectId')}</button>
         <button type="button" onClick={() => insert(`{"$date": "${new Date().toISOString()}"}`)}>{t('mongo.insertDate')}</button>
       </div>
       <textarea ref={area} className="document" aria-label={t('data.document')} spellCheck={false} rows={20} value={text} onChange={(e) => setText(e.target.value)} />
+      </>
+      )}
       <small>{t('data.documentHelp')}</small>
     </Editor>
   );

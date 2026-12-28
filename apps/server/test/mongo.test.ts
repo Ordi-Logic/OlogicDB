@@ -123,6 +123,87 @@ describe.runIf(IT)('API MongoDB', () => {
     expect((await call('GET', `${base}/mongo/aggregations?db=ologic_api&name=clients`)).body).toEqual([]);
   });
 
+  it('exporte en flux, importe, et supprime par filtre en tâche de fond', async () => {
+    const { id } = (await call('GET', '/api/connections')).body.find((c: { name: string }) => c.name === 'Renommée');
+    const reader = (await call('POST', '/api/auth/login', { username: 'lea', password: PASSWORD }, '')).cookie;
+    const base = `/api/connections/${id}/mongo`;
+    const object = { db: 'ologic_api', name: 'flux' };
+    const post = async (url: string, body: object, cookie = admin) =>
+      app.inject({ method: 'POST', url: `${base}/${url}`, payload: body, headers: { 'x-ologicdb': '1', cookie } });
+
+    const content = '{"a": 1, "t": "=1+1"}\n{"b": {"$numberLong": "9007199254740993"}}\n';
+    expect((await call('POST', `${base}/import`, { ...object, content, preview: true })).body).toMatchObject({ format: 'ndjson', count: 2 });
+    expect((await call('POST', `${base}/import`, { ...object, content })).body).toMatchObject({ inserted: 2, failed: 0 });
+    const csv = (await post('export', { ...object, format: 'csv' }, reader)).body;
+    expect(csv.startsWith('\uFEFF_id,a,t,b\r\n')).toBe(true);
+    expect(csv).toContain("'=1+1");
+    expect(csv).toContain('9007199254740993');
+    expect(JSON.parse((await post('export', { ...object, format: 'json' }, reader)).body)).toHaveLength(2);
+    expect((await post('export', { ...object, format: 'ndjson' }, reader)).body.trim().split('\n')).toHaveLength(2);
+    expect((await post('export', { ...object, format: 'ndjson', filter: '{"$where": "1"}' }, reader)).statusCode).toBe(403);
+
+    for (const route of ['affected', 'jobs', 'import']) {
+      expect((await post(route, { ...object, content, expected: 2 }, reader)).statusCode).toBe(403);
+    }
+    expect((await call('POST', `${base}/jobs`, { ...object, filter: '', expected: 2 })).body.error).toBe('confirmation_required');
+    expect((await call('POST', `${base}/jobs`, { ...object, filter: '{"a": 1}', expected: 5 })).body.error).toBe('count_changed');
+    const job = (await call('POST', `${base}/jobs`, { ...object, filter: '', expected: 2, confirm: 'flux' })).body;
+    await expect.poll(async () => (await call('GET', `${base}/jobs/${job.id}`)).body).toMatchObject({ state: 'done', done: 2 });
+    expect(await client.db('ologic_api').collection('flux').countDocuments()).toBe(0);
+    await client.db('ologic_api').collection('flux').drop();
+  });
+
+  it('n’écrit jamais en aperçu et garde les filtres par collection', async () => {
+    const { id } = (await call('GET', '/api/connections')).body.find((c: { name: string }) => c.name === 'Renommée');
+    const base = `/api/connections/${id}/mongo`;
+    const object = { db: 'ologic_api', name: 'clients' };
+    const written = await call('POST', `${base}/aggregate`, { ...object, pipeline: '[{"$match": {}}, {"$out": "vol"}]', preview: true });
+    expect(written.body.documents).toHaveLength(1);
+    const nested = '[{"$lookup": {"from": "clients", "pipeline": [{"$merge": {"into": "vol"}}], "as": "y"}}]';
+    expect((await call('POST', `${base}/aggregate`, { ...object, pipeline: nested, preview: true })).body.error).toBe('forbidden_statement');
+    expect((await client.db('ologic_api').listCollections().toArray()).map((c) => c.name)).toEqual(['clients']);
+
+    for (const filter of ['{"n": 1}', '{"n": 1}', '{"n": 2}']) await call('POST', `${base}/filters`, { ...object, filter });
+    await call('POST', `${base}/filters`, { ...object, filter: '{"n": 3}', label: 'Trois' });
+    const saved = (await call('GET', `${base}/filters?db=ologic_api&name=clients`)).body as { text: string; label?: string }[];
+    expect(saved.filter((e) => !e.label).map((e) => JSON.parse(e.text))).toEqual([{ n: 2 }, { n: 1 }]);
+    expect(saved.find((e) => e.label === 'Trois')).toBeTruthy();
+    expect((await call('GET', `${base}/filters?db=ologic_api&name=autre`)).body).toEqual([]);
+  });
+
+  it('réserve le serveur et les comptes MongoDB aux administrateurs', async () => {
+    const { id } = (await call('GET', '/api/connections')).body.find((c: { name: string }) => c.name === 'Renommée');
+    const base = `/api/connections/${id}/mongo/server`;
+    const editor = await call('POST', '/api/users', { username: 'edi', password: PASSWORD, role: 'editor' });
+    await call('PUT', `/api/connections/${id}`, { name: 'Renommée', engine: 'mongodb', useUri: true, userIds: [editor.body.id] });
+    // Une autre adresse : les connexions précédentes ont épuisé la limite de celle-ci.
+    const login = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { username: 'edi', password: PASSWORD }, headers: { 'x-ologicdb': '1' }, remoteAddress: '10.0.0.9' });
+    const cookie = `ologicdb_session=${login.cookies[0]!.value}`;
+    for (const route of ['status', 'operations', 'accounts', 'roles?db=admin']) {
+      expect((await call('GET', `${base}/${route}`, undefined, cookie)).status).toBe(403);
+    }
+    expect((await call('POST', `${base}/kill`, { id: '1' }, cookie)).status).toBe(403);
+    expect((await call('GET', `${base}/status`)).body).toMatchObject({ topology: 'standalone' });
+    expect(Array.isArray((await call('GET', `${base}/operations`)).body)).toBe(true);
+
+    await client.db('ologic_api').command({ dropAllUsersFromDatabase: 1 });
+    await client.db('ologic_api').command({ dropAllRolesFromDatabase: 1 });
+    const post = (op: object) => call('POST', `${base}/accounts`, op);
+    const privileges = '[{"resource": {"db": "ologic_api", "collection": ""}, "actions": ["find"]}]';
+    expect((await post({ kind: 'createRole', db: 'ologic_api', role: 'voir', roles: [], privileges })).status).toBe(200);
+    expect((await post({ kind: 'createUser', db: 'ologic_api', user: 'zoe', password: PASSWORD, roles: [{ role: 'voir', db: 'ologic_api' }] })).status).toBe(200);
+    await post({ kind: 'updateUser', db: 'ologic_api', user: 'zoe', roles: [{ role: 'read', db: 'ologic_api' }] });
+    const accounts = (await call('GET', `${base}/accounts`)).body;
+    expect(accounts.find((u: { user: string }) => u.user === 'zoe').roles).toEqual([{ role: 'read', db: 'ologic_api' }]);
+    const roles = (await call('GET', `${base}/roles?db=ologic_api`)).body;
+    expect(roles[0]).toMatchObject({ role: 'voir', builtin: false });
+    await post({ kind: 'dropUser', db: 'ologic_api', user: 'zoe' });
+    await post({ kind: 'dropRole', db: 'ologic_api', role: 'voir' });
+    const audit = JSON.stringify((await call('GET', '/api/audit')).body);
+    expect(audit).toContain('createUser');
+    expect(audit).not.toContain(PASSWORD);
+  });
+
   it('réserve l’arbre MongoDB à MongoDB', async () => {
     const created = await call('POST', '/api/connections', { name: 'PG', engine: 'postgres', host: '127.0.0.1' });
     expect((await call('GET', `/api/connections/${created.body.id}/mongo/collections?db=x`)).body.error).toBe('unsupported_operation');

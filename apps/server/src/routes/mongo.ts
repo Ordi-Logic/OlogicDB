@@ -1,37 +1,75 @@
 import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
-import type { DocumentAccess } from '@ologicdb/drivers';
+import { cellValue, type DocumentAccess, type ImportRow } from '@ologicdb/drivers';
 import {
-  EXPORT_MAX_ROWS, mongoAggregateSchema, mongoCountSchema, mongoDeleteSchema, mongoFavoriteSchema, mongoModifySchema, mongoExportSchema, mongoFindSchema,
+  csvField, mongoAffectedSchema, mongoAggregateSchema, mongoCountSchema, mongoDeleteSchema, mongoExplainSchema, mongoExportSchema, mongoFavoriteSchema,
+  mongoFilterSaveSchema, PREVIEW_ROWS,
+  gridfsDeleteSchema, gridfsDownloadSchema, gridfsListSchema, gridfsOrphansSchema, gridfsUpdateSchema, gridfsUploadSchema, PREVIEW_MAX_BYTES, previewType,
+  mongoFindSchema, mongoImportSchema, mongoJobSchema, mongoModifySchema, type MongoField,
 } from '@ologicdb/shared';
 import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
-import { toCsv, toJson } from '../encode';
 import { HttpError } from '../errors';
+import { detectFormat, parseImport } from '../importFile';
+import { createJobs } from '../jobs';
 import { remote } from '../remote';
 import type { Connections } from './data';
 import { abortSignal } from './query';
 
 type Id = { Params: { id: string } };
 
-/** Pipeline d'une requête portant sur cette collection ; null pour les autres. */
-function pipelineOf(text: string, collection: string): string | null {
-  const prefix = `{"collection": ${JSON.stringify(collection)}, "aggregate": `;
-  // Tel que saisi quand il vient de l'onglet Agrégation.
+/** Filtre ou pipeline d'une requête portant sur cette collection ; null pour les autres. */
+function partOf(text: string, collection: string, part: 'find' | 'aggregate'): string | null {
+  const prefix = `{"collection": ${JSON.stringify(collection)}, "${part}": `;
+  // Tel que saisi quand il vient des écrans.
   if (text.startsWith(prefix) && text.endsWith('}')) return text.slice(prefix.length, -1);
   try {
-    const query = JSON.parse(text) as { collection?: unknown; aggregate?: unknown };
-    return query.collection === collection && Array.isArray(query.aggregate) ? JSON.stringify(query.aggregate, null, 2) : null;
+    const query = JSON.parse(text) as Record<string, unknown>;
+    return query.collection === collection && query[part] && typeof query[part] === 'object' ? JSON.stringify(query[part], null, 2) : null;
   } catch {
     return null;
   }
 }
 
+/** Types rencontrés dans un échantillon du fichier, tel qu'il sera lu. */
+function typesOf(rows: ImportRow[]): MongoField[] {
+  const fields = new Map<string, Set<string>>();
+  for (const row of rows.slice(0, 100)) {
+    let doc: object = row;
+    if ('document' in row) {
+      try {
+        doc = JSON.parse(String(row.document)) as object;
+      } catch {
+        continue;
+      }
+    }
+    for (const [key, value] of Object.entries(doc)) {
+      let types = fields.get(key);
+      if (!types) fields.set(key, (types = new Set()));
+      types.add(typeOf(value));
+    }
+  }
+  return [...fields].map(([path, types]) => ({ path, types: [...types].sort() }));
+}
+
+const WRAPPED: Record<string, string> = { $oid: 'ObjectId', $date: 'date', $numberLong: 'Long', $numberDecimal: 'Decimal128', $binary: 'Binary' };
+function typeOf(value: unknown): string {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  // CSV : le texte sera interprété à l'insertion.
+  if (typeof value === 'string') return /^-?\d+(\.\d+)?$/.test(value) ? 'number' : /^\d{4}-\d{2}-\d{2}T/.test(value) ? 'date' : /^(true|false)$/.test(value) ? 'boolean' : 'string';
+  if (typeof value === 'object') return WRAPPED[Object.keys(value)[0] ?? ''] ?? 'object';
+  return typeof value;
+}
+
 /** Écrans propres aux bases à documents ; refusés pour les autres moteurs. */
 export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized, open }: Connections) {
   const BASE = '/api/connections/:id/mongo';
+  const jobs = createJobs();
+  app.addHook('onClose', async () => jobs.stop());
 
   async function access(req: FastifyRequest<Id>, timeoutMs?: number) {
     const user = await requireUser(ctx, req);
@@ -48,8 +86,18 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     return result;
   }
 
-  /** Une agrégation au format de l'éditeur de requêtes, pour l'historique commun. */
-  const asQuery = (name: string, pipeline: string) => `{"collection": ${JSON.stringify(name)}, "aggregate": ${pipeline}}`;
+  /** Au format de l'éditeur de requêtes, pour l'historique commun. */
+  const asQuery = (name: string, body: string, part = 'aggregate') => `{"collection": ${JSON.stringify(name)}, "${part}": ${body}}`;
+
+  /** Historique et favoris d'une collection, du plus récent au plus ancien. */
+  async function saved(userId: string, connectionId: string, { db, name }: { db: string; name: string }, part: 'find' | 'aggregate') {
+    const queries = await ctx.repo().listQueries(userId, connectionId);
+    let history = 0;
+    return queries.flatMap(({ id, database: from, text, name: label, at, ok }) => {
+      const body = from === db ? partOf(text, name, part) : null;
+      return body === null || (!label && ++history > 50) ? [] : [{ id, body, label, at, ok }];
+    });
+  }
 
   const database = z.object({ db: z.string().min(1) });
   const target = database.extend({ name: z.string().min(1) });
@@ -84,6 +132,76 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     return remote(() => documents.fields(ref(query)));
   });
 
+  // GridFS. Les envois arrivent en flux, sans passer par la mémoire.
+  app.addContentTypeParser('application/octet-stream', (_req, payload, done) => done(null, payload));
+
+  app.get<Id>(`${BASE}/gridfs`, async (req) => {
+    const { documents } = await access(req, 60_000);
+    const query = gridfsListSchema.parse(req.query);
+    return remote(() => documents.files(ref(query), query));
+  });
+
+  app.post<Id>(`${BASE}/gridfs/upload`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const query = gridfsUploadSchema.parse(req.query);
+    if (!(req.body instanceof Readable)) throw new HttpError(400, 'invalid_input');
+    const body = req.body;
+    await remote(() => documents.upload(ref(query), query.filename, body));
+    await audit(ctx, user.username, 'insert', `${query.db}.${query.name}`, query.filename, connection.name);
+    return { ok: true };
+  });
+
+  app.get<Id>(`${BASE}/gridfs/download`, async (req, reply) => {
+    const { user, connection, documents } = await access(req, 60_000);
+    const query = gridfsDownloadSchema.parse(req.query);
+    const file = await remote(() => documents.download(ref(query), { _id: query.id }));
+    const type = query.preview === '1' && file.length <= PREVIEW_MAX_BYTES ? previewType(file.filename) : null;
+    if (!type) await audit(ctx, user.username, 'export', `${query.db}.${query.name}`, file.filename, connection.name);
+    reply
+      .header('content-type', type ? (type === 'text/plain' ? 'text/plain; charset=utf-8' : type) : 'application/octet-stream')
+      .header('content-disposition', `${type ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`)
+      // Rien de ce fichier ne s'exécute. Le lecteur PDF du navigateur ne supporte pas le bac à sable.
+      .header('content-security-policy', type === 'application/pdf' ? "default-src 'self'; frame-ancestors 'self'" : "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; frame-ancestors 'self'")
+      .header('content-length', file.length);
+    return reply.send(file.stream);
+  });
+
+  app.patch<Id>(`${BASE}/gridfs/file`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const input = gridfsUpdateSchema.parse(req.body);
+    await remote(() => documents.updateFile(ref(input), input.key, input));
+    await audit(ctx, user.username, 'update', `${input.db}.${input.name}`, input.key._id, connection.name);
+    return { ok: true };
+  });
+
+  app.post<Id>(`${BASE}/gridfs/delete`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const input = gridfsDeleteSchema.parse(req.body);
+    const count = await remote(() => documents.removeFiles(ref(input), input.keys));
+    await audit(ctx, user.username, 'delete', `${input.db}.${input.name}`, `${count}`, connection.name);
+    return { count };
+  });
+
+  app.post<Id>(`${BASE}/gridfs/orphans`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const input = gridfsOrphansSchema.parse(req.body);
+    const result = await remote(() => documents.orphans(ref(input), input.remove));
+    if (input.remove) await audit(ctx, user.username, 'delete', `${input.db}.${input.name}.chunks`, `orphans, ${result.count}`, connection.name);
+    return result;
+  });
+
+  app.get<Id>(`${BASE}/schema`, async (req) => {
+    const { documents } = await access(req, 60_000);
+    const query = target.parse(req.query);
+    return remote(() => documents.schema(ref(query)));
+  });
+
+  app.get<Id>(`${BASE}/values`, async (req) => {
+    const { documents } = await access(req, 60_000);
+    const query = target.extend({ field: z.string().min(1).max(1024) }).parse(req.query);
+    return remote(() => documents.values(ref(query), query.field));
+  });
+
   app.post<Id>(`${BASE}/find`, async (req) => {
     const { documents, rights } = await access(req, 60_000);
     const query = mongoFindSchema.parse(req.body);
@@ -100,6 +218,14 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     const { documents } = await access(req);
     const query = target.parse(req.query);
     return remote(() => documents.indexes(ref(query)));
+  });
+
+  app.post<Id>(`${BASE}/compact`, async (req) => {
+    const { user, connection, documents } = await writer(req);
+    const input = target.parse(req.body);
+    const result = await remote(() => documents.compact(ref(input)));
+    await audit(ctx, user.username, 'ddl', `${input.db}.${input.name}`, `compact, ${result.freed}`, connection.name);
+    return result;
   });
 
   app.post<Id>(`${BASE}/modify`, async (req) => {
@@ -121,7 +247,13 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
 
   app.post<Id>(`${BASE}/aggregate`, async (req, reply) => {
     const { user, connection, documents, rights } = await access(req, 60_000);
-    const { db, name, pipeline, limit } = mongoAggregateSchema.parse(req.body);
+    const { db, name, pipeline, limit, preview } = mongoAggregateSchema.parse(req.body);
+    // Aperçu d'une étape : jamais d'écriture, quels que soient les droits, et rien à retenir.
+    if (preview) {
+      const started = Date.now();
+      const result = await remote(() => documents.aggregate(ref({ db, name }), pipeline, { limit: PREVIEW_ROWS, signal: abortSignal(reply), preview }, rights));
+      return { ...result, durationMs: Date.now() - started };
+    }
     const text = asQuery(name, pipeline);
     // Journalisée avant : interrompue, elle a pu écrire avec $out ou $merge.
     await audit(ctx, user.username, 'query', db, text, connection.name);
@@ -140,12 +272,26 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
   /** Historique et favoris d'une collection, ouverts aussi aux lecteurs. */
   app.get<Id>(`${BASE}/aggregations`, async (req) => {
     const { user, connection } = await access(req);
-    const { db, name } = target.parse(req.query);
-    const queries = await ctx.repo().listQueries(user.id, connection.id);
-    return queries.flatMap(({ id, database: from, text, name: label, at, ok }) => {
-      const pipeline = from === db ? pipelineOf(text, name) : null;
-      return pipeline === null ? [] : [{ id, pipeline, label, at, ok }];
-    });
+    const entries = await saved(user.id, connection.id, target.parse(req.query), 'aggregate');
+    return entries.map(({ body, ...e }) => ({ ...e, pipeline: body }));
+  });
+
+  app.get<Id>(`${BASE}/filters`, async (req) => {
+    const { user, connection } = await access(req);
+    const entries = await saved(user.id, connection.id, target.parse(req.query), 'find');
+    return entries.map(({ body, ...e }) => ({ ...e, text: body }));
+  });
+
+  app.post<Id>(`${BASE}/filters`, async (req) => {
+    const { user, connection } = await access(req);
+    const { db, name, filter, label } = mongoFilterSaveSchema.parse(req.body);
+    const text = asQuery(name, filter, 'find');
+    // Le même filtre réappliqué n'occupe pas une nouvelle ligne.
+    const [last] = await ctx.repo().listQueries(user.id, connection.id);
+    if (!label && last && !last.name && last.database === db && last.text === text) return { id: last.id };
+    const id = randomUUID();
+    await ctx.repo().addQuery({ id, userId: user.id, connectionId: connection.id, database: db, text, name: label, at: Date.now() });
+    return { id };
   });
 
   app.post<Id>(`${BASE}/aggregations`, async (req) => {
@@ -159,12 +305,111 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
   app.post<Id>(`${BASE}/export`, async (req, reply) => {
     const { user, connection, documents, rights } = await access(req, 60_000);
     const query = mongoExportSchema.parse(req.body);
-    const page = await remote(() => documents.page(ref(query), query, EXPORT_MAX_ROWS, rights));
-    await audit(ctx, user.username, 'export', `${query.db}.${query.name}`, `${query.format}, ${page.rows.length}`, connection.name);
-    reply
-      .header('content-type', query.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8')
-      .header('content-disposition', 'attachment')
-      .header('x-ologicdb-truncated', page.hasMore ? '1' : '0');
-    return query.format === 'csv' ? toCsv(page) : toJson(page);
+    // Première lecture avant de répondre : un filtre refusé doit donner une erreur, pas un fichier.
+    const open = async () => {
+      const source = documents.stream(ref(query), query, rights);
+      return { source, first: await remote(() => source.next()) };
+    };
+    const columns = new Set<string>();
+    if (query.format === 'csv') {
+      // Les documents n'ont pas tous les mêmes champs : une première passe donne les colonnes.
+      const { source, first } = await open();
+      const add = (text: string) => Object.keys(JSON.parse(text) as object).forEach((c) => columns.add(c));
+      await remote(async () => {
+        if (!first.done) add(first.value);
+        for await (const text of source) add(text);
+      });
+    }
+    const { source, first } = await open();
+    const header = [...columns];
+    let count = 0;
+    const line = (text: string) => {
+      if (query.format === 'ndjson') return `${text}\n`;
+      if (query.format === 'json') return `${count ? ',\n' : ''}${text}`;
+      const doc = JSON.parse(text) as Record<string, unknown>;
+      return `${header.map((c) => csvField(cellValue(doc[c]))).join(',')}\r\n`;
+    };
+    async function* body() {
+      try {
+        if (query.format === 'json') yield '[\n';
+        if (query.format === 'csv') yield `\uFEFF${header.map(csvField).join(',')}\r\n`;
+        for (let next = first; !next.done; next = await source.next()) {
+          yield line(next.value);
+          count++;
+        }
+        if (query.format === 'json') yield '\n]\n';
+      } finally {
+        await source.return(undefined);
+        await audit(ctx, user.username, 'export', `${query.db}.${query.name}`, `${query.format}, ${count}`, connection.name);
+      }
+    }
+    const types = { csv: 'text/csv', json: 'application/json', ndjson: 'application/x-ndjson' };
+    reply.header('content-type', `${types[query.format]}; charset=utf-8`).header('content-disposition', 'attachment');
+    return reply.send(Readable.from(body()));
+  });
+
+  app.post<Id>(`${BASE}/explain`, async (req) => {
+    const { documents, rights } = await access(req, 60_000);
+    const query = mongoExplainSchema.parse(req.body);
+    return remote(() => documents.explain(ref(query), query, rights));
+  });
+
+  app.post<Id>(`${BASE}/affected`, async (req) => {
+    const { documents, rights } = await writer(req);
+    const input = mongoAffectedSchema.parse(req.body);
+    return remote(() => documents.affected(ref(input), input, input.change, rights));
+  });
+
+  app.post<Id>(`${BASE}/jobs`, async (req) => {
+    const { user, connection, documents, rights } = await writer(req);
+    const input = mongoJobSchema.parse(req.body);
+    const everything = !input.keys && ['', '{}'].includes((input.filter ?? '').replace(/\s/g, ''));
+    if (!input.change && everything && input.confirm !== input.name) throw new HttpError(400, 'confirmation_required');
+    const { count } = await remote(() => documents.affected(ref(input), input, input.change, rights));
+    if (count !== input.expected) throw new HttpError(409, 'count_changed', String(count));
+
+    const action = input.change ? 'update' : 'delete';
+    const target = `${input.db}.${input.name}`;
+    const detail = input.change ? `${input.change.op} ${input.change.field}, ` : '';
+    const filter = input.keys ? `${input.keys.length} _id` : (input.filter ?? '');
+    await audit(ctx, user.username, action, target, `${detail}${count} : ${filter}`, connection.name);
+    return jobs.start(
+      user.id,
+      count,
+      (signal, progress) => documents.batch(ref(input), input, input.change, rights, { signal, progress }),
+      (job) => audit(ctx, user.username, action, target, `${detail}${job.state}, ${job.done}/${job.total}`, connection.name),
+    );
+  });
+
+  app.get<Id & { Params: { job: string } }>(`${BASE}/jobs/:job`, async (req) => {
+    const { user } = await writer(req);
+    const job = jobs.get(user.id, req.params.job);
+    if (!job) throw new HttpError(404, 'not_found');
+    return job;
+  });
+
+  app.delete<Id & { Params: { job: string } }>(`${BASE}/jobs/:job`, async (req) => {
+    const { user } = await writer(req);
+    jobs.cancel(user.id, req.params.job);
+    return { ok: true };
+  });
+
+  app.post<Id>(`${BASE}/import`, { bodyLimit: 32 * 1024 * 1024 }, async (req) => {
+    const input = mongoImportSchema.parse(req.body);
+    const { user, connection, documents } = await writer(req);
+    const format = input.format ?? detectFormat(input.content);
+    const rows = await remote(async () => parseImport(input.content, format, true));
+    if (input.preview) {
+      const samples = rows.slice(0, 5).map((row) => ('document' in row ? String(row.document) : JSON.stringify(row)));
+      return { format, count: rows.length, samples, fields: typesOf(rows) };
+    }
+    let detail: string = format;
+    try {
+      const report = await remote(() => documents.load(ref(input), rows, { stopOnError: input.stopOnError }));
+      detail += `, ${report.inserted} + ${report.failed} errors`;
+      return report;
+    } finally {
+      await audit(ctx, user.username, 'import', `${input.db}.${input.name}`, detail, connection.name);
+    }
   });
 }

@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { DEFAULT_PORTS, ENGINES, type Engine, type User } from '@ologicdb/shared/model';
+import { buildUri, DEFAULT_PORTS, emptyUriForm, ENGINES, parseUri, type Engine, type UriForm, type User } from '@ologicdb/shared/model';
 import type { Connection, ConnectionInput } from '@ologicdb/shared';
 import { api } from '../api';
+import { GuidedUri } from './mongo/GuidedUri';
 import { ErrorMessage, Field } from './ui';
 
 const empty: ConnectionInput = {
@@ -19,6 +20,22 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
     const { id: _, hasPassword: __, hasReadPassword: ___, uriMasked: ____, ...data } = connection;
     return data;
   });
+  /** Formulaire guidé : présent quand ce mode est choisi. L'URI n'est écrite que s'il est modifié. */
+  const [guided, setGuided] = useState<UriForm | null>(null);
+  const [tooRich, setTooRich] = useState(false);
+  /** Mot de passe enregistré, que le navigateur ne connaît pas. */
+  const [stored, setStored] = useState(false);
+  const toGuided = () => {
+    const current = form.uri || (form.useUri ? (connection?.uriMasked ?? '') : '');
+    const parsed = current ? parseUri(current) : { ...emptyUriForm(), options: { ...emptyUriForm().options, directConnection: 'true' } };
+    setTooRich(!parsed);
+    if (!parsed) return;
+    const masked = !form.uri && parsed.password === '***';
+    setStored(masked);
+    if (masked) parsed.password = '';
+    setGuided(parsed);
+    set({ useUri: true, uri: current && !form.uri ? '' : buildUri(parsed) });
+  };
   const users = useQuery({ queryKey: ['users'], queryFn: () => api<User[]>('/users') });
   // Champ vide : à la mise à jour, le serveur conserve le mot de passe enregistré.
   const body = { ...form, password: form.password || undefined, uri: form.uri || undefined, readPassword: form.readPassword || undefined, port: form.port || undefined };
@@ -51,7 +68,8 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
   );
   const sqlite = form.engine === 'sqlite';
   const mongo = form.engine === 'mongodb';
-  const byUri = mongo && !!form.useUri;
+  const byUri = mongo && !!form.useUri && !guided;
+  const mode = guided && mongo ? 'guided' : byUri ? 'uri' : 'fields';
 
   return (
     <form
@@ -67,6 +85,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
           value={form.engine}
           onChange={(e) => {
             const engine = e.target.value as Engine;
+            setGuided(null);
             set({ engine, port: DEFAULT_PORTS[engine], useUri: false, uri: '' });
           }}
         >
@@ -79,13 +98,34 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
         <>
           {mongo && (
             <Field label={t('connections.inputMode')}>
-              <select value={byUri ? 'uri' : 'fields'} onChange={(e) => set({ useUri: e.target.value === 'uri', uri: '' })}>
+              <select
+                value={mode}
+                onChange={(e) => {
+                  if (e.target.value === 'guided') return toGuided();
+                  setGuided(null);
+                  setTooRich(false);
+                  // De guidé à brut, l'URI composée est gardée.
+                  set({ useUri: e.target.value === 'uri', uri: e.target.value === 'uri' ? form.uri : '' });
+                }}
+              >
                 <option value="fields">{t('connections.byFields')}</option>
+                <option value="guided">{t('connections.byGuide')}</option>
                 <option value="uri">{t('connections.byUri')}</option>
               </select>
             </Field>
           )}
-          {byUri ? (
+          {tooRich && <p className="error" role="alert">{t('connections.guided.tooRich')}</p>}
+          {guided && mongo ? (
+            <GuidedUri
+              value={guided}
+              keep={stored}
+              onChange={(next) => {
+                setGuided(next);
+                // Sans le mot de passe, l'URI réécrite le perdrait : on l'exige.
+                set({ uri: stored && next.username && !next.password ? 'password-required' : buildUri(next) });
+              }}
+            />
+          ) : byUri ? (
             <Field label={t('connections.uri')} help={connection?.uriMasked ? t('connections.uriSaved', { uri: connection.uriMasked }) : t('connections.uriHelp')}>
               {/* Masquée à la saisie : elle contient en général le mot de passe. */}
               <input {...text('uri')} type="password" autoComplete="new-password" required={!connection?.uriMasked} />
@@ -143,11 +183,12 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
         </label>
         <small>{t(mongo ? 'connections.aiHelpDocuments' : 'connections.aiHelp')}</small>
       </fieldset>
+      {form.uri === 'password-required' && <p className="error" role="alert">{t('connections.guided.retype')}</p>}
       {test.data && <p className="success">{t('connections.testOk', { version: test.data.version })}</p>}
       <ErrorMessage error={test.error ?? save.error} />
       <div className="actions">
-        <button className="primary" disabled={save.isPending}>{t('common.save')}</button>
-        <button type="button" onClick={() => test.mutate()} disabled={test.isPending}>{t('connections.test')}</button>
+        <button className="primary" disabled={save.isPending || form.uri === 'password-required'}>{t('common.save')}</button>
+        <button type="button" onClick={() => test.mutate()} disabled={test.isPending || form.uri === 'password-required'}>{t('connections.test')}</button>
         <button type="button" onClick={onDone}>{t('common.cancel')}</button>
       </div>
     </form>

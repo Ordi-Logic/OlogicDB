@@ -170,3 +170,32 @@ export function fromFilter(text: string): VisualFilter | null {
   }
   return { combinator, rows };
 }
+
+const EQUALITY = ['$eq', '$in'];
+/** Aucun index ne les sert utilement : inutile de les proposer. */
+const UNINDEXED = ['$exists', '$not', '$where', '$expr', '$text', '$jsonSchema'];
+
+/**
+ * Index à proposer pour ce filtre et ce tri : les champs d'égalité, puis ceux du tri, puis ceux
+ * de plage. Seules les conditions toujours vraies (ET) comptent.
+ */
+export function suggestIndex(filter: unknown, sort: { field: string; dir: 'asc' | 'desc' }[]): [string, 1 | -1][] {
+  const equality: string[] = [];
+  const range: string[] = [];
+  const walk = (node: unknown) => {
+    if (!isObject(node)) return;
+    for (const [field, value] of Object.entries(node)) {
+      if (field === '$and' && Array.isArray(value)) value.forEach(walk);
+      if (field.startsWith('$')) continue;
+      const operators = isObject(value) && !wrapperOf(value) ? Object.keys(value).filter((k) => k.startsWith('$')) : [];
+      if (!operators.length || operators.every((o) => EQUALITY.includes(o))) equality.push(field);
+      else if (!operators.some((o) => UNINDEXED.includes(o))) range.push(field);
+    }
+  };
+  walk(filter);
+  const keys = new Map<string, 1 | -1>();
+  for (const field of equality) keys.set(field, 1);
+  for (const { field, dir } of sort) if (!keys.has(field)) keys.set(field, dir === 'asc' ? 1 : -1);
+  for (const field of range) if (!keys.has(field)) keys.set(field, 1);
+  return [...keys];
+}

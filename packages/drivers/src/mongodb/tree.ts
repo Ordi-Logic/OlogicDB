@@ -1,13 +1,14 @@
 import { EJSON } from 'bson';
 import type { Document, MongoClient } from 'mongodb';
 import {
-  MONGO_STATS_MAX, SYSTEM_DATABASES, type MongoCollection, type MongoIndex, type MongoCollectionList, type MongoCollectionStats,
+  MONGO_STATS_MAX, SCHEMA_SAMPLE, SYSTEM_DATABASES, VALUES_MAX, WRITE_STAGES, type MongoCollection, type MongoIndex, type MongoCollectionList, type MongoCollectionStats,
   type MongoField, type MongoFindResult, type MongoSort, type MongoStats,
 } from '@ologicdb/shared/model';
 import type { Values } from '@ologicdb/shared';
 import { cancellable } from '../run';
 import { DataError, NotFoundError, type DocumentAccess, type DocumentQuery, type DocumentUser, type ObjectRef } from '../types';
 import type { Run } from './client';
+import { removeChunks } from './gridfs';
 import { idKey, parseKey, toPage } from './data';
 import { parse, stringify } from './ejson';
 import { assertSafe } from './guard';
@@ -74,7 +75,7 @@ async function collectionStats(client: MongoClient, database: string, name: stri
   }
 }
 
-function parseFilter(text: string, user: DocumentUser): Document {
+export function parseFilter(text: string, user: DocumentUser): Document {
   if (!text.trim()) return {};
   let filter: unknown;
   try {
@@ -88,7 +89,7 @@ function parseFilter(text: string, user: DocumentUser): Document {
 }
 
 /** `_id` en dernier critère : sans lui, des ex æquo changeraient de page. */
-function order(sort: MongoSort[]): Record<string, 1 | -1> {
+export function order(sort: MongoSort[]): Record<string, 1 | -1> {
   const result: Record<string, 1 | -1> = {};
   for (const { field, dir } of sort) {
     if (field.startsWith('$')) throw new DataError('invalid_column', field);
@@ -99,14 +100,14 @@ function order(sort: MongoSort[]): Record<string, 1 | -1> {
 }
 
 /** Chemin d'un champ à modifier : jamais un opérateur, ni l'identifiant. */
-function fieldPath(path: string): string {
+export function fieldPath(path: string): string {
   if (path.split('.').some((part) => !part || part.startsWith('$')) || path === '_id' || path.startsWith('_id.')) {
     throw new DataError('invalid_column', path);
   }
   return path;
 }
 
-function identifiers(keys: Values[]): Document {
+export function identifiers(keys: Values[]): Document {
   const ids = keys.map((k) => (parseKey(k)._id as { $eq: unknown }).$eq);
   // Dans `$in`, une expression régulière désignerait tout ce qui lui correspond.
   if (ids.some((id) => id instanceof RegExp || (id as { _bsontype?: string } | null)?._bsontype === 'BSONRegExp')) throw new DataError('not_editable');
@@ -124,7 +125,7 @@ function shorten(doc: Document): string {
   return stringify(Object.fromEntries(entries));
 }
 
-export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): DocumentAccess {
+export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Omit<DocumentAccess, 'stream' | 'affected' | 'batch' | 'load' | 'explain' | 'files' | 'upload' | 'download' | 'updateFile' | 'removeFiles' | 'orphans' | 'serverStatus' | 'operations' | 'killOperation' | 'accounts' | 'roles' | 'manageAccount'> {
   const options = { maxTimeMS: timeoutMs, promoteValues: false };
 
   async function find(client: MongoClient, ref: ObjectRef, query: DocumentQuery, user: DocumentUser): Promise<MongoFindResult> {
@@ -224,7 +225,51 @@ export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Docu
         return [...fields].map(([path, types]): MongoField => ({ path, types: [...types].sort() }));
       }),
 
+    schema: ({ database, name }) =>
+      run(async (c) => {
+        const docs = await c.db(database).collection(name).aggregate([{ $sample: { size: SCHEMA_SAMPLE } }], options).toArray();
+        const fields = new Map<string, { present: number; types: Map<string, number> }>();
+        const walk = (doc: Document, prefix: string, depth: number) => {
+          for (const [key, value] of Object.entries(doc)) {
+            const path = prefix + key;
+            let field = fields.get(path);
+            if (!field) fields.set(path, (field = { present: 0, types: new Map() }));
+            field.present++;
+            const type = schemaType(value);
+            field.types.set(type, (field.types.get(type) ?? 0) + 1);
+            if (depth < FIELD_DEPTH && type === 'object') walk(value as Document, `${path}.`, depth + 1);
+          }
+        };
+        for (const doc of docs) walk(doc, '', 1);
+        return {
+          sampled: docs.length,
+          fields: [...fields].map(([path, f]) => ({ path, present: f.present, types: [...f.types].sort((a, b) => b[1] - a[1]) })),
+        };
+      }),
+
+    values: ({ database, name }, field) =>
+      run(async (c) => {
+        if (field.split('.').some((part) => !part || part.startsWith('$'))) throw new DataError('invalid_column', field);
+        const groups = await c.db(database).collection(name).aggregate([
+          { $match: { [field]: { $exists: true } } },
+          // Un tableau compte par élément, comme un filtre d'égalité.
+          { $unwind: `$${field}` },
+          { $group: { _id: `$${field}`, count: { $sum: 1 } } },
+          { $sort: { count: -1, _id: 1 } },
+          { $limit: VALUES_MAX },
+        ], { ...options, allowDiskUse: true }).toArray();
+        return groups.map((g) => ({ value: stringify(g._id, 0), count: Number(g.count) }));
+      }),
+
     find: (ref, query, user) => run((c) => find(c, ref, query, user)),
+
+    compact: ({ database, name }) =>
+      run(async (c) => {
+        const size = async () => (await collectionStats(c, database, name, timeoutMs))?.storageSize ?? 0;
+        const before = await size();
+        const result = await c.db(database).command({ compact: name });
+        return { freed: Number(result.bytesFreed ?? Math.max(0, before - (await size()))) };
+      }),
 
     indexes: ({ database, name }) =>
       run(async (c) => {
@@ -258,10 +303,14 @@ export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Docu
 
     removeMany: ({ database, name }, keys) => {
       const filter = identifiers(keys);
-      return run(async (c) => (await c.db(database).collection(name).deleteMany(filter, { maxTimeMS: timeoutMs })).deletedCount);
+      return run(async (c) => {
+        const { deletedCount } = await c.db(database).collection(name).deleteMany(filter, { maxTimeMS: timeoutMs });
+        await removeChunks(c.db(database), name, (filter._id as { $in: unknown[] }).$in);
+        return deletedCount;
+      });
     },
 
-    aggregate: async ({ database, name }, text, { limit, signal }, user) => {
+    aggregate: async ({ database, name }, text, { limit, signal, preview }, user) => {
       let stages: unknown;
       try {
         stages = parse(text);
@@ -271,13 +320,21 @@ export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Docu
       if (!Array.isArray(stages) || stages.some((s) => !s || typeof s !== 'object' || Object.keys(s as object).length !== 1)) {
         throw new DataError('invalid_query', 'pipeline');
       }
-      assertSafe(stages, user);
+      let pipeline = stages as Document[];
+      if (preview) {
+        // `$out` et `$merge` ne s'exécutent jamais en aperçu ; imbriqués, ils sont refusés.
+        pipeline = pipeline.filter((s) => !WRITE_STAGES.includes(Object.keys(s)[0]!));
+        assertSafe(pipeline, { ...user, write: false });
+        pipeline = [...pipeline, { $limit: limit }];
+      } else {
+        assertSafe(pipeline, user);
+      }
       // Client à part : l'annulation le ferme.
       return interruptible((c) =>
         cancellable(signal, () => c.close(true), async () => {
           const documents: string[] = [];
           let truncated = false;
-          for await (const doc of c.db(database).collection(name).aggregate(stages as Document[], options)) {
+          for await (const doc of c.db(database).collection(name).aggregate(pipeline, options)) {
             if (documents.length === limit) {
               truncated = true;
               break;
@@ -312,6 +369,15 @@ export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Docu
       }),
   };
 }
+
+const SCHEMA_TYPES: Record<string, string> = {
+  Int32: 'int', Double: 'double', Long: 'long', Decimal128: 'decimal', ObjectId: 'objectId', Binary: 'binData', boolean: 'bool', BSONRegExp: 'regex', Timestamp: 'timestamp',
+};
+/** Nom du type tel que `$jsonSchema` l'attend. */
+const schemaType = (value: unknown): string => {
+  const type = bsonType(value);
+  return SCHEMA_TYPES[type] ?? type;
+};
 
 /** Comme `bsonType`, les valeurs lues sans conversion portant leur type BSON. */
 const typeName = (value: unknown): string => {

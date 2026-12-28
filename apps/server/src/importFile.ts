@@ -66,8 +66,17 @@ function fromJson(content: string, documents: boolean): ImportRow[] {
   });
 }
 
-export function parseImport(content: string, format: 'csv' | 'json', documents: boolean): ImportRow[] {
-  const rows = format === 'csv' ? fromCsv(content) : fromJson(content, documents);
+/** Un document par ligne ; chacun est lu à l'insertion, où son erreur est rapportée. */
+const fromNdjson = (content: string): ImportRow[] =>
+  content.replace(/^\uFEFF/, '').split('\n').flatMap((line) => (line.trim() ? [{ document: line.trim() }] : []));
+
+export function detectFormat(content: string): 'csv' | 'json' | 'ndjson' {
+  const start = content.replace(/^\uFEFF/, '').trimStart()[0];
+  return start === '[' ? 'json' : start === '{' ? 'ndjson' : 'csv';
+}
+
+export function parseImport(content: string, format: 'csv' | 'json' | 'ndjson', documents: boolean): ImportRow[] {
+  const rows = format === 'csv' ? fromCsv(content) : format === 'ndjson' ? fromNdjson(content) : fromJson(content, documents);
   if (rows.length > IMPORT_MAX_ROWS) throw new DataError('invalid_import', `> ${IMPORT_MAX_ROWS}`);
   return rows;
 }

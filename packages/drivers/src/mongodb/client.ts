@@ -83,6 +83,18 @@ export function pooled(config: ConnectionConfig): Run {
   };
 }
 
+/** Client neuf, que l'appelant ferme. */
+export async function connect(config: ConnectionConfig): Promise<MongoClient> {
+  const { url, options } = target(config);
+  const client = new MongoClient(url, options);
+  try {
+    return await client.connect();
+  } catch (err) {
+    await client.close().catch(() => {});
+    throw err;
+  }
+}
+
 /** Client neuf, fermé après usage : test de connexion et requêtes interruptibles. */
 export function dedicated(config: ConnectionConfig): Run {
   return async (fn) => {

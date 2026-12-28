@@ -118,6 +118,10 @@ export function InfoTab({ target, canWrite, onChanged, onOpenSource }: Props) {
   });
   const info = query.data;
   const view = target.kind === 'view';
+  const compact = useMutation({
+    mutationFn: () => api<{ freed: number }>(`/connections/${target.connectionId}/mongo/compact`, 'POST', { db: target.database, name: target.name }),
+    onSuccess: () => query.refetch(),
+  });
   const kinds: AdminKind[] = view ? ['dropView'] : info?.type === 'timeseries' ? ['truncateTable', 'dropTable'] : ['renameTable', 'truncateTable', 'dropTable'];
 
   return (
@@ -146,7 +150,12 @@ export function InfoTab({ target, canWrite, onChanged, onOpenSource }: Props) {
                 {kinds.map((kind) => (
                   <button key={kind} className={kind === 'renameTable' ? undefined : 'danger'} onClick={() => setRequest(kind)}>{t(`admin.ops.${kind}`)}</button>
                 ))}
+                {!view && (
+                  <button disabled={compact.isPending} onClick={() => window.confirm(t('mongo.confirmCompact')) && compact.mutate()}>{t('mongo.compact')}</button>
+                )}
               </div>
+              {compact.data && <p className="success" role="status">{t('mongo.compacted', { size: bytes(compact.data.freed) })}</p>}
+              <ErrorMessage error={compact.error} />
             </section>
           )}
         </>

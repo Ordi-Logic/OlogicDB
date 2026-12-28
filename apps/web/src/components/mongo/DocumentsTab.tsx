@@ -1,15 +1,19 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { EXPORT_MAX_ROWS, MONGO_PAGE_SIZES, wrapperOf, type MongoField, type MongoFindResult, type MongoSort } from '@ologicdb/shared/model';
+import { MONGO_PAGE_SIZES, wrapperOf, type MongoField, type MongoFindResult, type MongoInfo, type MongoSort } from '@ologicdb/shared/model';
 import { api, download } from '../../api';
 import { useStored } from '../../useStored';
 import { Icon } from '../Icon';
-import { ImportDialog } from '../ImportDialog';
 import { DocumentEditor } from '../RowEditor';
 import { params, type ObjectTarget } from '../Tree';
 import { ErrorMessage } from '../ui';
 import { columnsOf, flatten, JsonView, moved, NO_PREFS, TableView, TreeView, valueAt, type ColumnPrefs } from './DocumentViews';
+import { BulkDialog, type BulkTarget } from './BulkDialog';
+import type { Schema } from './DocumentForm';
+import { ExplainDialog } from './ExplainDialog';
+import { ImportDocuments } from './ImportDocuments';
+import { SavedFilters, useSavedFilters } from './SavedFilters';
 import { ContextMenu, copyText, FieldDialog, type Change } from './FieldTools';
 import { FilterBar } from './FilterBar';
 import type { Json } from './format';
@@ -37,10 +41,15 @@ function changesId(text: string, original: string): boolean {
   }
 }
 
-export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarget; userId: string; canWrite: boolean }) {
+export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
+  target: ObjectTarget; userId: string; canWrite: boolean; /** Filtre demandé par un autre onglet. */ filter?: { text: string };
+}) {
   const { t } = useTranslation();
   const client = useQueryClient();
-  const [applied, setApplied] = useState('');
+  const [applied, setApplied] = useState(requested?.text ?? '');
+  /** Change pour recréer la barre de filtre avec un filtre rechargé. */
+  const [filterKey, setFilterKey] = useState(0);
+  const saved = useSavedFilters(target);
   const [sort, setSort] = useState<MongoSort[]>([]);
   const [limit, setLimit] = useStored<number>(`mongo-page-size:${userId}`, 50);
   const [offset, setOffset] = useState(0);
@@ -48,6 +57,8 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
   const [prefs, setPrefs] = useStored<ColumnPrefs>(`mongo-columns:${userId}:${JSON.stringify([target.connectionId, target.database, target.name])}`, NO_PREFS);
   const [editing, setEditing] = useState<Editing>(null);
   const [importing, setImporting] = useState(false);
+  const [bulk, setBulk] = useState<{ remove: boolean; selection: BulkTarget } | null>(null);
+  const [explaining, setExplaining] = useState(false);
   const [menu, setMenu] = useState<Menu>(null);
   const [fielding, setFielding] = useState<Fielding>(null);
   /** Documents cochés, désignés par leur `_id` pour survivre à une relecture. */
@@ -69,13 +80,16 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
     queryFn: () => api<{ count: number }>(`${url}/mongo/count`, 'POST', { ...object, filter: applied }),
   });
   const fields = useQuery({ queryKey: [...scope, 'fields'], queryFn: () => api<MongoField[]>(`${url}/mongo/fields?${params(object)}`) });
+  // Le schéma de validation guide le formulaire ; sans les droits de le lire, on s'en passe.
+  const info = useQuery({ queryKey: [...scope, 'info'], queryFn: () => api<MongoInfo>(`${url}/mongo/info?${params(object)}`), enabled: !!editing });
+  const schema = info.data ? (JSON.parse(info.data.options) as { validator?: { $jsonSchema?: Schema } }).validator?.$jsonSchema : undefined;
   const page = query.data;
   const docs = useMemo(() => (page?.documents ?? []).map((d) => JSON.parse(d) as Json), [page]);
   const rows = useMemo(() => (prefs.flat ? docs.map((d) => flatten(d)) : docs), [docs, prefs.flat]);
   const columns = columnsOf(rows, prefs);
 
   const exporting = useMutation({
-    mutationFn: (format: 'csv' | 'json') => download(`${url}/mongo/export`, { ...object, filter: applied, sort, format }, `${target.name}.${format}`),
+    mutationFn: (format: 'csv' | 'json' | 'ndjson') => download(`${url}/mongo/export`, { ...object, filter: applied, sort, format }, `${target.name}.${format}`),
   });
   const write = useMutation({
     mutationFn: ({ method, path = 'rows', body }: { method: string; path?: string; body: object }) =>
@@ -89,11 +103,27 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
     },
   });
 
+  const reload = () => {
+    setSelected(new Set());
+    cursors.current.clear();
+    void client.invalidateQueries({ queryKey: scope });
+  };
   const restart = () => {
     setSelected(new Set());
     cursors.current.clear();
     setOffset(0);
   };
+  const load = (filter: string) => {
+    setApplied(filter);
+    setFilterKey((k) => k + 1);
+    restart();
+  };
+  // Nouvelle demande d'un autre onglet alors que celui-ci est déjà ouvert.
+  const [seen, setSeen] = useState(requested);
+  if (requested !== seen) {
+    setSeen(requested);
+    if (requested) load(requested.text);
+  }
   const toggleSort = (field: string, add: boolean) => {
     const current = sort.find((s) => s.field === field)?.dir;
     const dir = current === 'asc' ? 'desc' : 'asc';
@@ -187,6 +217,7 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
   return (
     <div className="data">
       <FilterBar
+        key={filterKey}
         fields={fields.data ?? []}
         applied={applied}
         onApply={(filter) => {
@@ -194,8 +225,10 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
           restart();
           // Même filtre réappliqué : relire.
           if (filter === applied) void client.invalidateQueries({ queryKey: scope });
+          if (filter) saved.save.mutate({ filter });
         }}
       />
+      <SavedFilters saved={saved} applied={applied} onLoad={load} />
 
       <div className="actions toolbar">
         {editable && <button onClick={() => openEditor(null)}>{t('data.addDocument')}</button>}
@@ -203,6 +236,10 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
         <button onClick={() => { cursors.current.clear(); void client.invalidateQueries({ queryKey: scope }); }}>{t('common.refresh')}</button>
         <button onClick={() => exporting.mutate('csv')} disabled={exporting.isPending}>{t('data.exportCsv')}</button>
         <button onClick={() => exporting.mutate('json')} disabled={exporting.isPending}>{t('data.exportJson')}</button>
+        <button onClick={() => exporting.mutate('ndjson')} disabled={exporting.isPending}>{t('mongo.exportNdjson')}</button>
+        <button onClick={() => setExplaining(true)}>{t('mongo.explain')}</button>
+        {editable && <button onClick={() => setBulk({ remove: false, selection: { filter: applied } })}>{t('mongo.bulkEdit')}</button>}
+        {editable && <button className="danger" onClick={() => setBulk({ remove: true, selection: { filter: applied } })}>{t('mongo.deleteByFilter')}</button>}
         <span className="spacer" />
         <span>{count.data ? t('data.total', { count: count.data.count }) : count.error ? t('mongo.unknownTotal') : t('common.loading')}</span>
         <select aria-label={t('data.pageSize')} value={limit} onChange={(e) => { setLimit(Number(e.target.value)); restart(); }}>
@@ -250,6 +287,7 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
         <div className="actions selection">
           <span>{t('mongo.selected', { count: chosen.length })}</span>
           <button onClick={() => { write.reset(); setFielding({}); }}>{t('mongo.editSelection')}</button>
+          <button onClick={() => setBulk({ remove: false, selection: { keys: chosen } })}>{t('mongo.bulkEdit')}</button>
           <button
             className="danger"
             onClick={() => window.confirm(t('mongo.confirmDeleteSelected', { count: chosen.length })) && write.mutate({ method: 'POST', path: 'mongo/delete', body: { keys: chosen } })}
@@ -260,7 +298,6 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
         </div>
       )}
       <ErrorMessage error={query.error ?? exporting.error ?? (editing || fielding ? null : write.error)} />
-      {exporting.data?.truncated && <p className="error">{t('data.truncatedExport', { count: EXPORT_MAX_ROWS })}</p>}
       {query.isPending && <p>{t('common.loading')}</p>}
       {editable && page?.keys.some((k) => !k) && <p className="muted">{t('mongo.notEditable')}</p>}
 
@@ -293,13 +330,25 @@ export function DocumentsTab({ target, userId, canWrite }: { target: ObjectTarge
         />
       )}
 
-      {importing && (
-        <ImportDialog url={url} object={object} documents onClose={() => setImporting(false)} onDone={() => void client.invalidateQueries({ queryKey: scope })} />
+      {importing && <ImportDocuments url={`${url}/mongo`} object={object} onClose={() => setImporting(false)} onDone={reload} />}
+      {bulk && (
+        <BulkDialog url={`${url}/mongo`} object={object} name={target.name} {...bulk} fields={fields.data ?? []} onClose={() => setBulk(null)} onDone={reload} />
+      )}
+      {explaining && (
+        <ExplainDialog
+          target={target}
+          filter={applied}
+          sort={sort}
+          canCreate={editable}
+          onClose={() => setExplaining(false)}
+          onCreated={() => void client.invalidateQueries({ queryKey: ['tree', target.connectionId] })}
+        />
       )}
       {editing && page && (
         <DocumentEditor
           title={t(editing.index === null ? 'data.addDocument' : 'data.editDocument')}
           initial={editing.index === null ? (editing.copy ?? '{\n  \n}') : page.documents[editing.index]!}
+          form={{ schema }}
           error={write.error}
           busy={write.isPending}
           onClose={() => setEditing(null)}

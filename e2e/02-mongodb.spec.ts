@@ -1,8 +1,16 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { Long, MongoClient } from 'mongodb';
 
 // Nécessite les bases de test (npm run test:db:up). S'exécute après 01-parcours.spec.ts, qui installe l'application.
 test.skip(!process.env.OLOGICDB_IT, 'base MongoDB de test requise');
+
+/** Session ouverte par le premier test et reprise ensuite : les tentatives de connexion sont limitées. */
+let session: Awaited<ReturnType<BrowserContext['cookies']>> = [];
+async function resume(page: Page) {
+  await page.context().addCookies(session);
+  await page.goto('/');
+  await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
+}
 
 test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
@@ -15,6 +23,7 @@ test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
   await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
   await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
+  session = await page.context().cookies();
 
   await page.getByRole('button', { name: 'Connections', exact: true }).click();
   await page.getByRole('button', { name: 'New connection' }).click();
@@ -43,7 +52,7 @@ test('documents MongoDB et grande page virtualisée', async ({ page }) => {
   await page.getByRole('button', { name: 'Apply filters' }).click();
   await expect(rows).toHaveCount(1);
 
-  await page.getByRole('button', { name: 'Edit 1' }).click();
+  await page.getByRole('button', { name: 'Edit 1', exact: true }).click();
   const editor = page.getByRole('dialog').getByLabel('Document');
   await editor.fill((await editor.inputValue()).replace('event 42', 'renamed'));
   await page.getByRole('dialog').getByRole('button', { name: 'Save' }).click();
@@ -146,11 +155,7 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   await db.collection('photos.files').insertOne({});
   await db.collection('photos.chunks').insertOne({});
 
-  await page.goto('/');
-  await page.getByLabel(/^(Username|Identifiant)$/).fill('admin');
-  await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
-  await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
+  await resume(page);
 
   const aside = page.locator('aside');
   const main = page.locator('main');
@@ -239,11 +244,7 @@ test('écriture MongoDB : documents, sélection, index, agrégation et vues', as
   ]);
   page.on('dialog', (dialog) => void dialog.accept());
 
-  await page.goto('/');
-  await page.getByLabel(/^(Username|Identifiant)$/).fill('admin');
-  await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
-  await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
-  await expect(page.getByRole('heading', { name: 'Welcome, admin' })).toBeVisible();
+  await resume(page);
 
   const aside = page.locator('aside');
   const main = page.locator('main');
@@ -341,3 +342,317 @@ test('écriture MongoDB : documents, sélection, index, agrégation et vues', as
   await client.close();
 });
 
+
+test('outils MongoDB sur les documents : formulaire, explain, lot, import et export', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_outils');
+  await db.dropDatabase();
+  const stock = db.collection<{ _id: string; [k: string]: unknown }>('stock');
+  await stock.insertMany(Array.from({ length: 30 }, (_, i) => ({ _id: `s${String(i).padStart(2, '0')}`, n: i, lot: i % 3 })));
+
+  await resume(page);
+
+  const main = page.locator('main');
+  const dialog = page.getByRole('dialog');
+  const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
+  await button('e2e_outils').click();
+  await button('stock').click();
+
+  // Formulaire typé.
+  await page.getByRole('button', { name: 'Edit 1', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Form' }).click();
+  await dialog.getByLabel('n', { exact: true }).fill('100');
+  await dialog.getByLabel('Type lot').selectOption('long');
+  await dialog.getByLabel('Field name').fill('nom');
+  await dialog.getByRole('button', { name: 'Add field' }).click();
+  await dialog.getByLabel('nom', { exact: true }).fill('premier');
+  await page.screenshot({ path: 'test-results/mongodb-formulaire.png' });
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(main.getByRole('cell', { name: 'premier', exact: true })).toBeVisible();
+  expect(await stock.countDocuments({ _id: 's00', n: 100, lot: { $type: 'long' } })).toBe(1);
+
+  // Explain et index proposé.
+  await page.getByRole('button', { name: 'JSON', exact: true }).click();
+  await main.locator('.filter-editor .view-lines').click();
+  await page.keyboard.insertText('{"lot": 1}');
+  await page.keyboard.press('Control+Shift+End');
+  await page.keyboard.press('Delete');
+  await button('Apply filters').click();
+  await expect(main.getByText('10 in total')).toBeVisible();
+  await button('Explain').click();
+  await expect(dialog.getByText('Full collection scan (COLLSCAN)')).toBeVisible();
+  await page.screenshot({ path: 'test-results/mongodb-explain.png' });
+  await dialog.getByRole('button', { name: 'Create an index' }).click();
+  await expect(dialog.getByText('Index used: lot_1')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).last().click();
+
+  // Modification puis suppression sur le filtre.
+  await button('Bulk edit').click();
+  await dialog.getByLabel('Field', { exact: true }).fill('vu');
+  await dialog.getByLabel('New value').fill('true');
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await expect(dialog.getByText('10 documents affected')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Execute' }).click();
+  await expect(dialog.getByText('Done: 10 processed.')).toBeVisible();
+  expect(await stock.countDocuments({ vu: true })).toBe(10);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await button('Delete by filter').click();
+  await expect(dialog.getByText('10 documents affected')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Execute' }).click();
+  await expect(dialog.getByText('Done: 10 processed.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(main.getByText('0 in total')).toBeVisible();
+
+  // Import NDJSON.
+  await button('Import').click();
+  await dialog.locator('input[type=file]').setInputFiles({ name: 'x.ndjson', mimeType: 'application/x-ndjson', buffer: Buffer.from('{"_id": "i1", "lot": 1}\n{"_id": "s02"}\n') });
+  await expect(dialog.getByText('2 documents, NDJSON format')).toBeVisible();
+  await dialog.getByLabel('Stop at the first error').uncheck();
+  await dialog.getByRole('button', { name: 'Import' }).click();
+  await expect(dialog.getByText('Inserted: 1. Rejected: 1.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(main.getByText('1 in total')).toBeVisible();
+
+  const download = page.waitForEvent('download');
+  await button('Export NDJSON').click();
+  expect((await download).suggestedFilename()).toBe('stock.ndjson');
+
+  await db.dropDatabase();
+  await client.close();
+});
+
+test('agrégation visuelle et favoris de filtre', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_visuel');
+  await db.dropDatabase();
+  await db.collection('ventes').insertMany([{ ville: 'Lyon', total: 5 }, { ville: 'Lyon', total: 7 }, { ville: 'Metz', total: 1 }]);
+  await resume(page);
+
+  const main = page.locator('main');
+  const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
+  await button('e2e_visuel').click();
+  await button('ventes').click();
+
+  // Filtre appliqué, mis en favori puis rechargé.
+  await button('+ Filter').click();
+  await main.getByLabel('Field', { exact: true }).fill('ville');
+  await main.getByLabel('Value', { exact: true }).fill('Metz');
+  await button('Apply filters').click();
+  await expect(main.getByText('1 in total')).toBeVisible();
+  await main.getByLabel('Favorite name').fill('Messins');
+  await button('Add to favorites').click();
+  await button('Remove filter').click();
+  await button('Apply filters').click();
+  await expect(main.getByText('3 in total')).toBeVisible();
+  await main.getByText('Favorites (1)').click();
+  await button('Messins').click();
+  await expect(main.getByText('1 in total')).toBeVisible();
+  await expect(main.getByLabel('Value', { exact: true })).toHaveValue('Metz');
+
+  // Étapes construites sans écrire de JSON.
+  await button('Aggregation').click();
+  const tab = main.locator('.aggregate:visible');
+  await tab.getByRole('button', { name: 'Visual', exact: true }).click();
+  await tab.getByRole('button', { name: 'Delete 1' }).click();
+  await tab.getByLabel('Stage', { exact: true }).selectOption('$group');
+  await tab.getByRole('button', { name: 'Add stage' }).click();
+  await tab.getByLabel('Group by (empty: everything)').fill('$ville');
+  await tab.getByLabel('Stage', { exact: true }).selectOption('$sort');
+  await tab.getByRole('button', { name: 'Add stage' }).click();
+  await tab.getByRole('button', { name: '+ Line' }).last().click();
+  await tab.getByLabel('Field', { exact: true }).fill('_id');
+  await tab.getByRole('button', { name: 'Preview step 1' }).click();
+  await expect(tab.getByText('Preview: 2 documents')).toBeVisible();
+  await tab.getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(tab.getByText(/^2 results/)).toBeVisible();
+  await page.screenshot({ path: 'test-results/mongodb-constructeur.png' });
+  await tab.getByRole('button', { name: 'JSON', exact: true }).click();
+  await expect(tab.locator('.view-lines')).toContainText('$group');
+
+  await db.dropDatabase();
+  await client.close();
+});
+
+test('schéma, validation, collection plafonnée et compactage', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_schema');
+  await db.dropDatabase();
+  await db.collection('gens').insertMany([{ nom: 'Ana', ville: 'Lyon' }, { nom: 'Bo', ville: 'Lyon' }, { nom: 'Cy', ville: 'Metz', age: 3 }]);
+  page.on('dialog', (dialog) => void dialog.accept());
+  await resume(page);
+
+  const main = page.locator('main');
+  const dialog = page.getByRole('dialog');
+  const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
+  await button('e2e_schema').click();
+  await button('gens').click();
+
+  await button('Schema').click();
+  await expect(main.getByText('Sample of 3 documents')).toBeVisible();
+  await button('Values ville').click();
+  await page.screenshot({ path: 'test-results/mongodb-schema.png' });
+  await button('"Metz"').click();
+  await expect(main.getByText('1 in total')).toBeVisible();
+
+  await button('Validation').click();
+  await button('Propose from a sample').click();
+  await expect(main.getByLabel('Field 1', { exact: true })).not.toHaveValue('');
+  await button('+ Field').click();
+  const count = await main.getByLabel(/^Field \d+$/).count();
+  await main.getByLabel(`Field ${count}`, { exact: true }).fill('email');
+  await main.getByLabel('Required').last().check();
+  await button('Test on existing documents').click();
+  await expect(main.getByText('3 documents do not comply')).toBeVisible();
+  await page.screenshot({ path: 'test-results/mongodb-validation.png' });
+  await button('Save').click();
+  await expect(main.getByText('Saved', { exact: true })).toBeVisible();
+  await expect(db.collection('gens').insertOne({ nom: 'Dee' })).rejects.toThrow();
+
+  await button('Info').click();
+  await button('Compact').click();
+  await expect(main.getByText(/^Space freed/)).toBeVisible();
+
+  await main.getByRole('button', { name: 'e2e_schema', exact: true }).first().click();
+  await button('New collection').click();
+  await dialog.getByLabel('Collection name').fill('traces');
+  await dialog.getByLabel('Collection type').selectOption('capped');
+  await dialog.getByLabel('Maximum size (bytes)').fill('4096');
+  await dialog.getByRole('button', { name: 'Preview' }).click();
+  await dialog.getByRole('button', { name: 'Execute' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await db.listCollections({ name: 'traces' }).toArray())[0]).toMatchObject({ options: { capped: true } });
+
+  await db.dropDatabase();
+  await client.close();
+});
+
+test('GridFS : envoi, aperçu, propriétés, téléchargement et suppression', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_fichiers');
+  await db.dropDatabase();
+  await db.createCollection('docs.files');
+  await db.createCollection('docs.chunks');
+  page.on('dialog', (dialog) => void dialog.accept());
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  await resume(page);
+
+  const main = page.locator('main');
+  const dialog = page.getByRole('dialog');
+  const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
+  await button('e2e_fichiers').click();
+  await button('docs').click();
+
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  await main.locator('input[type=file]').setInputFiles([
+    { name: 'point.png', mimeType: 'image/png', buffer: png },
+    { name: 'page.html', mimeType: 'text/html', buffer: Buffer.from('<script>window.parent.document.title="x"</script>') },
+  ]);
+  await expect(main.getByText('2 in total')).toBeVisible();
+  await button('Preview point.png').click();
+  await expect.poll(() => dialog.locator('img').evaluate((img) => (img as unknown as { naturalWidth: number }).naturalWidth)).toBe(1);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await button('Preview page.html').click();
+  await expect(dialog.locator('pre')).toContainText('<script>');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+
+  await button('Edit point.png').click();
+  await dialog.getByLabel('File name').fill('pixel.png');
+  await dialog.getByLabel('Metadata (JSON)').fill('{"auteur": "ana"}');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(main.getByRole('cell', { name: 'pixel.png', exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/mongodb-gridfs.png' });
+  const download = page.waitForEvent('download');
+  await main.getByRole('row', { name: /pixel\.png/ }).getByRole('link', { name: 'Download' }).click();
+  expect((await download).suggestedFilename()).toBe('pixel.png');
+  await button('Delete pixel.png').click();
+  await expect(main.getByText('1 in total')).toBeVisible();
+
+  await button('Info').click();
+  await button('Find orphan chunks').click();
+  await expect(main.getByText('0 orphan chunks')).toBeVisible();
+  await button('Delete the bucket').click();
+  await dialog.getByRole('textbox').fill('docs');
+  await dialog.getByRole('button', { name: 'Delete' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect.poll(async () => (await db.listCollections().toArray()).length).toBe(0);
+  expect(problems).toEqual([]);
+
+  await db.dropDatabase();
+  await client.close();
+});
+
+test('serveur MongoDB : état, opérations, comptes et console', async ({ page }) => {
+  const client = new MongoClient('mongodb://root:Test_pass_123@127.0.0.1:57017/');
+  const db = client.db('e2e_comptes');
+  await db.dropDatabase();
+  await db.command({ dropAllUsersFromDatabase: 1 });
+  page.on('dialog', (dialog) => void dialog.accept());
+  await resume(page);
+
+  const main = page.locator('main');
+  const dialog = page.getByRole('dialog');
+  const button = (name: string) => main.getByRole('button', { name, exact: true }).filter({ visible: true });
+  await page.locator('aside').getByRole('button', { name: 'Mongo', exact: true }).click();
+  await button('Status').click();
+  await expect(main.getByText('Standalone')).toBeVisible();
+  await expect(main.getByText('Operations per second')).toBeVisible();
+  await page.waitForTimeout(4500);
+  await page.screenshot({ path: 'test-results/mongodb-serveur.png' });
+
+  await button('Current operations').click();
+  await expect(main.getByRole('button', { name: 'Refresh', exact: true }).filter({ visible: true })).toBeVisible();
+
+  await button('Users and roles').click();
+  await button('New account').click();
+  await dialog.getByLabel('Authentication database').fill('e2e_comptes');
+  await dialog.getByLabel('Username').fill('nina');
+  await dialog.getByLabel('Password').fill('Mot-de-passe-9');
+  await dialog.getByRole('button', { name: '+ Role' }).click();
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(main.getByRole('cell', { name: 'nina', exact: true })).toBeVisible();
+  await button('Delete nina').click();
+  await expect(main.getByRole('cell', { name: 'nina', exact: true })).toHaveCount(0);
+
+  await button('Console').click();
+  await expect(main.getByRole('button', { name: 'Run', exact: true }).filter({ visible: true })).toBeVisible();
+
+  await client.close();
+});
+
+test('connexion guidée : composée, testée, enregistrée puis relue sans le mot de passe', async ({ page }) => {
+  page.on('dialog', (dialog) => void dialog.accept());
+  await resume(page);
+  await page.getByRole('button', { name: 'Connections', exact: true }).click();
+  await page.getByRole('button', { name: 'New connection' }).click();
+  await page.getByLabel('Name').fill('Guidée');
+  await page.getByLabel('Engine').selectOption('mongodb');
+  await page.getByLabel('Input', { exact: false }).first().selectOption('guided');
+  await page.getByLabel(/^Host/).fill('127.0.0.1:57017');
+  await page.getByLabel('User', { exact: true }).fill('root');
+  await page.getByLabel(/^Password/).fill('Test_pass_123');
+  await page.getByLabel('Authentication database').fill('admin');
+  await expect(page.locator('output.uri')).toHaveText('mongodb://root:***@127.0.0.1:57017/?authSource=admin&directConnection=true');
+  await page.screenshot({ path: 'test-results/mongodb-connexion.png', fullPage: true });
+  await page.getByRole('button', { name: 'Test', exact: false }).click();
+  await expect(page.getByText(/7\.0/)).toBeVisible();
+  await page.getByRole('button', { name: 'Save' }).click();
+
+  const row = page.getByRole('row', { name: /Guidée/ });
+  await expect(row).toContainText('root:***@127.0.0.1');
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await page.getByLabel('Input', { exact: false }).first().selectOption('guided');
+  await expect(page.getByLabel(/^Host/)).toHaveValue('127.0.0.1:57017');
+  await expect(page.getByLabel(/^Password/)).toHaveValue('');
+  // Sans rien toucher, l'URI enregistrée est conservée ; modifier exige le mot de passe.
+  await page.getByLabel('Authentication database').fill('autre');
+  await expect(page.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+
+  await row.getByRole('button', { name: 'Delete' }).click();
+  await expect(row).toHaveCount(0);
+});

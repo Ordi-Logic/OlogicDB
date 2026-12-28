@@ -1,7 +1,9 @@
+import type { CollectionOptions, VALIDATION_ACTIONS, VALIDATION_LEVELS } from './mongo';
 // Sans dépendance : importé par le navigateur, où zod n'a pas sa place (CSP sans eval).
 export * from './mongo';
 export * from './mongoFilter';
 export * from './mongoTree';
+export * from './mongoUri';
 export const ENGINES = ['postgres', 'mysql', 'mariadb', 'mssql', 'sqlite', 'mongodb'] as const;
 export type Engine = (typeof ENGINES)[number];
 export const DEFAULT_PORTS: Record<Engine, number | undefined> = {
@@ -204,7 +206,9 @@ interface Account {
 export type AdminOp =
   | { kind: 'createDatabase'; name: string; /** MongoDB : une base n'existe qu'avec une collection. */ collection?: string }
   | { kind: 'dropDatabase'; name: string }
-  | (Target & { kind: 'createTable'; columns: ColumnSpec[] })
+  /** `options` : MongoDB seulement. */
+  | (Target & { kind: 'createTable'; columns: ColumnSpec[]; options?: CollectionOptions })
+  | (Target & { kind: 'setValidation'; validator: string; level: (typeof VALIDATION_LEVELS)[number]; action: (typeof VALIDATION_ACTIONS)[number] })
   | (Target & { kind: 'renameTable'; to: string })
   | (Target & { kind: 'truncateTable' | 'dropTable' | 'dropView' })
   | (Target & { kind: 'addColumn'; column: ColumnSpec })
@@ -238,7 +242,7 @@ export const ADMIN_SUPPORT: Record<Engine, readonly AdminKind[]> = {
   mariadb: SERVER,
   mssql: SERVER,
   sqlite: [...TABLE_OPS, ...COLUMN_OPS],
-  mongodb: [...TABLE_OPS, 'updateView', ...DATABASE_OPS, ...USER_OPS],
+  mongodb: [...TABLE_OPS, 'updateView', 'setValidation', ...DATABASE_OPS, ...USER_OPS],
 };
 /** Réservées aux administrateurs : elles dépassent le contenu d'une base. */
 export const ADMIN_ONLY: readonly AdminKind[] = [...DATABASE_OPS, ...USER_OPS];

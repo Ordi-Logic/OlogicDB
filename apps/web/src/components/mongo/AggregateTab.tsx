@@ -4,24 +4,17 @@ import { useTranslation } from 'react-i18next';
 import { AGGREGATE_LIMITS, WRITE_STAGES, type MongoAggregateResult, type MongoField } from '@ologicdb/shared/model';
 import { api } from '../../api';
 import { useStored } from '../../useStored';
-import { Icon } from '../Icon';
 import { params, type ObjectTarget } from '../Tree';
 import { ErrorMessage } from '../ui';
 import { columnsOf, JsonView, NO_PREFS, TableView, TreeView, type ColumnPrefs } from './DocumentViews';
 import type { Json } from './format';
+import { PipelineBuilder, toPipeline, toStages, type Stage } from './PipelineBuilder';
+import { SavedList, type Entry } from './SavedList';
 
 const CodeEditor = lazy(() => import('../CodeEditor'));
 const VIEWS = ['table', 'tree', 'json'] as const;
 const STAGES = ['$match', '$group', '$sort', '$limit', '$skip', '$project', '$lookup', '$unwind', '$addFields', '$count', '$facet', '$out', '$merge',
   '$sum', '$avg', '$min', '$max', '$first', '$last', '$push', '$addToSet', '$gt', '$gte', '$lt', '$lte', '$in', '$eq', '$ne', '$and', '$or'];
-
-interface Entry {
-  id: string;
-  pipeline: string;
-  label?: string;
-  at: number;
-  ok?: boolean;
-}
 
 /** Cherche une étape d'écriture ; le serveur vérifie lui-même les droits. */
 const writes = (pipeline: string) => WRITE_STAGES.some((stage) => pipeline.includes(`"${stage}"`));
@@ -40,7 +33,20 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
   const url = `/connections/${target.connectionId}/mongo`;
   const object = { db: target.database, name: target.name };
   const key = ['aggregations', target.connectionId, target.database, target.name];
-  const saved = useQuery({ queryKey: key, queryFn: () => api<Entry[]>(`${url}/aggregations?${params(object)}`) });
+  const saved = useQuery({ queryKey: key, queryFn: async () =>
+    (await api<(Omit<Entry, 'text'> & { pipeline: string })[]>(`${url}/aggregations?${params(object)}`)).map((e): Entry => ({ ...e, text: e.pipeline })) });
+  const [stages, setStages] = useState<Stage[] | null>(null);
+  const [unreadable, setUnreadable] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  const collections = useQuery({
+    queryKey: ['tree', target.connectionId, 'collections', target.database],
+    queryFn: () => api<{ collections: { name: string }[] }>(`${url}/collections?${params({ db: target.database })}`),
+    enabled: !!stages,
+  });
+  const preview = useMutation({
+    mutationFn: (pipeline: string) => api<MongoAggregateResult>(`${url}/aggregate`, 'POST', { ...object, pipeline, preview: true }),
+    onSuccess: () => run.reset(),
+  });
   const fields = useQuery({
     queryKey: ['data', target.connectionId, target.database, undefined, target.name, 'fields'],
     queryFn: () => api<MongoField[]>(`${url}/fields?${params(object)}`),
@@ -57,7 +63,7 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
     },
   });
   const favorite = useMutation({
-    mutationFn: () => api(`${url}/aggregations`, 'POST', { ...object, pipeline: text, label: name }),
+    mutationFn: () => api(`${url}/aggregations`, 'POST', { ...object, pipeline: current(), label: name }),
     onSuccess: async () => {
       setName('');
       await client.invalidateQueries({ queryKey: key });
@@ -68,39 +74,57 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
     onSuccess: () => client.invalidateQueries({ queryKey: key }),
   });
 
-  const execute = (pipeline = editor.current?.text() ?? text) => {
-    if (run.isPending || !pipeline.trim()) return;
+  const current = () => (stages ? toPipeline(stages) : (editor.current?.text() ?? text));
+  const execute = (pipeline = current()) => {
+    if (run.isPending || !pipeline.trim() || (stages && !form.current?.reportValidity())) return;
     if (writes(pipeline) && !window.confirm(t('mongo.confirmWrite'))) return;
+    preview.reset();
     run.mutate(pipeline);
   };
   const load = (pipeline: string) => {
     setText(pipeline);
     editor.current?.setValue(pipeline);
+    if (stages) setStages(toStages(pipeline));
   };
+  const toVisual = () => {
+    const next = toStages(current());
+    setUnreadable(!next);
+    if (!next) return;
+    setText(current());
+    // Texte inchangé depuis la dernière fois : les étapes désactivées sont retrouvées.
+    setStages(kept.current && toPipeline(kept.current) === toPipeline(next) ? kept.current : next);
+  };
+  const toJson = () => {
+    if (!stages) return;
+    kept.current = stages;
+    setText(toPipeline(stages));
+    setStages(null);
+  };
+  const kept = useRef<Stage[] | null>(null);
 
-  const docs = useMemo(() => (run.data?.documents ?? []).map((d) => JSON.parse(d) as Json), [run.data]);
+  const result = preview.data ?? run.data;
+  const docs = useMemo(() => (result?.documents ?? []).map((d) => JSON.parse(d) as Json), [result]);
   const columns = columnsOf(docs, prefs);
   const favorites = saved.data?.filter((e) => e.label) ?? [];
   const history = saved.data?.filter((e) => !e.label) ?? [];
-  const list = (title: string, entries: Entry[]) => (
-    <details>
-      <summary>{title} ({entries.length})</summary>
-      <ul>
-        {entries.map((e) => (
-          <li key={e.id}>
-            <button className="query-entry" title={e.pipeline} onClick={() => load(e.pipeline)}>
-              {e.label ?? e.pipeline.replace(/\s+/g, ' ')}
-            </button>
-            <small className={e.ok === false ? 'error' : 'muted'}>{new Date(e.at).toLocaleString()}</small>
-            <button className="icon-button" aria-label={`${t('common.delete')} ${e.label ?? e.pipeline}`} onClick={() => remove.mutate(e.id)}><Icon name="trash" /></button>
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
-
   return (
     <div className="data aggregate">
+      <div className="actions">
+        <button type="button" className="toggle-button" aria-pressed={!!stages} onClick={() => !stages && toVisual()}>{t('mongo.visual')}</button>
+        <button type="button" className="toggle-button" aria-pressed={!stages} onClick={toJson}>JSON</button>
+        {unreadable && <small className="error" role="alert">{t('mongo.badPipeline')}</small>}
+      </div>
+      {stages ? (
+        <form ref={form} onSubmit={(e) => { e.preventDefault(); execute(); }}>
+          <PipelineBuilder
+            stages={stages}
+            fields={fields.data ?? []}
+            collections={collections.data?.collections.map((c) => c.name) ?? []}
+            onChange={(next) => { setStages(next); preview.reset(); }}
+            onPreview={(i) => form.current?.reportValidity() && preview.mutate(toPipeline(stages.slice(0, i + 1)))}
+          />
+        </form>
+      ) : (
       <Suspense fallback={<p>{t('common.loading')}</p>}>
         <CodeEditor
           initial={text}
@@ -113,6 +137,7 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
           handle={editor}
         />
       </Suspense>
+      )}
       <div className="actions">
         <button className="primary" disabled={run.isPending} onClick={() => execute()}>{t('query.run')}</button>
         {run.isPending && <button onClick={() => controller.current?.abort()}>{t('query.cancel')}</button>}
@@ -124,23 +149,23 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
         <button disabled={!name.trim() || favorite.isPending} onClick={() => favorite.mutate()}>{t('mongo.addFavorite')}</button>
       </div>
       <div className="query-lists">
-        {list(t('mongo.favorites'), favorites)}
-        {list(t('mongo.history'), history)}
+        <SavedList title={t('mongo.favorites')} entries={favorites} onLoad={load} onRemove={(id) => remove.mutate(id)} />
+        <SavedList title={t('mongo.history')} entries={history} onLoad={load} onRemove={(id) => remove.mutate(id)} />
       </div>
-      <ErrorMessage error={(run.error?.name === 'AbortError' ? null : run.error) ?? favorite.error ?? remove.error ?? saved.error} />
-      {run.data && (
+      <ErrorMessage error={(run.error?.name === 'AbortError' ? null : run.error) ?? favorite.error ?? preview.error ?? remove.error ?? saved.error} />
+      {result && (
         <>
           <div className="actions">
             {VIEWS.map((v) => (
               <button key={v} className="toggle-button" aria-pressed={view === v} onClick={() => setView(v)}>{t(`mongo.view.${v}`)}</button>
             ))}
             <span className="spacer" />
-            <span>{t('mongo.results', { count: docs.length, ms: run.data.durationMs })}</span>
-            {run.data.truncated && <span className="error">{t('query.truncated')}</span>}
+            <span>{preview.data ? t('mongo.previewed', { count: docs.length }) : t('mongo.results', { count: docs.length, ms: result.durationMs })}</span>
+            {result.truncated && <span className="error">{t('query.truncated')}</span>}
           </div>
           {view === 'table' && <TableView rows={docs} columns={columns} prefs={prefs} onPrefs={setPrefs} sort={[]} />}
           {view === 'tree' && <TreeView docs={docs} />}
-          {view === 'json' && <JsonView texts={run.data.documents} />}
+          {view === 'json' && <JsonView texts={result.documents} />}
         </>
       )}
     </div>

@@ -57,8 +57,9 @@ export function Shell({ user }: { user: User }) {
   };
   /** Sans section, un onglet déjà ouvert reste comme on l'a laissé. */
   const openObject = (target: ObjectTarget, section?: ObjectSection) => {
-    const id = JSON.stringify([target.connectionId, target.database, target.schema, target.name]);
-    show({ kind: 'object', target, section: section ?? 'data', title: target.name, connectionId: target.connectionId, id });
+    const id = JSON.stringify([target.connectionId, target.database, target.schema, target.name, !!target.bucket]);
+    const title = target.bucket ? target.name.slice(0, -6) : target.name;
+    show({ kind: 'object', target, section: section ?? (target.bucket ? 'files' : 'data'), title, connectionId: target.connectionId, id });
     if (section) setSection(id, section);
   };
   const openPage = (target: DatabaseTarget) =>
@@ -125,7 +126,7 @@ export function Shell({ user }: { user: User }) {
   const current = visible.find((x) => x.id === active);
   const activeObject =
     current?.kind === 'object'
-      ? { connectionId: current.connectionId, database: current.target.database, name: current.target.name, section: current.section }
+      ? { connectionId: current.connectionId, database: current.target.database, name: current.target.name, section: current.section, bucket: 'bucket' in current.target && !!current.target.bucket }
       : current?.kind === 'database'
         ? { connectionId: current.connectionId, database: current.target.database, name: '', section: 'data' as const }
         : null;
@@ -232,6 +233,8 @@ export function Shell({ user }: { user: User }) {
               <ServerPage
                 target={tab.target}
                 isAdmin={user.role === 'admin'}
+                visible={active === tab.id}
+                onConsole={() => openTool('query', { ...tab.target, database: 'admin' }, '{"command": {"ping": 1}}')}
                 onOpen={(database) => openPage({ ...tab.target, database })}
                 onChanged={(database, op) => changed(tab.connectionId, database, op)}
               />

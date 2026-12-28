@@ -1,4 +1,5 @@
-import type { AdminOp, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
+import type { Readable } from 'node:stream';
+import type { AdminOp, MongoAccount, MongoAccountOp, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, ObjectDescription, Sort, TableColumns, Values } from '@ologicdb/shared';
 
 export interface ConnectionConfig {
   engine: Engine;
@@ -113,15 +114,50 @@ export interface DocumentAccess {
   info(ref: ObjectRef): Promise<MongoInfo>;
   /** Champs d'un échantillon de documents. */
   fields(ref: ObjectRef): Promise<MongoField[]>;
+  /** Types et taux de présence des champs d'un échantillon. */
+  schema(ref: ObjectRef): Promise<MongoSchema>;
+  /** Valeurs les plus fréquentes d'un champ. */
+  values(ref: ObjectRef, field: string): Promise<MongoValueCount[]>;
   find(ref: ObjectRef, query: DocumentQuery, user: DocumentUser): Promise<MongoFindResult>;
   countMatching(ref: ObjectRef, filter: string, user: DocumentUser): Promise<number>;
   /** Tous les documents filtrés, dans la limite de `max`, pour l'export. */
   page(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, max: number, user: DocumentUser): Promise<RawPage>;
   indexes(ref: ObjectRef): Promise<MongoIndex[]>;
+  serverStatus(): Promise<MongoServerStatus>;
+  operations(): Promise<MongoOperation[]>;
+  killOperation(id: string): Promise<void>;
+  accounts(): Promise<MongoAccount[]>;
+  /** Rôles d'une base, ceux du serveur compris. */
+  roles(database: string): Promise<MongoRole[]>;
+  manageAccount(op: MongoAccountOp): Promise<void>;
+  /** GridFS : pour ces méthodes, `ref.name` est le nom du bucket. */
+  files(ref: ObjectRef, query: { search: string; sort: string; dir: 'asc' | 'desc'; offset: number; limit: number }): Promise<{ files: MongoFile[]; total: number }>;
+  upload(ref: ObjectRef, filename: string, source: Readable): Promise<void>;
+  download(ref: ObjectRef, key: Values): Promise<{ filename: string; length: number; stream: Readable }>;
+  updateFile(ref: ObjectRef, key: Values, change: { filename?: string; metadata?: string }): Promise<void>;
+  removeFiles(ref: ObjectRef, keys: Values[]): Promise<number>;
+  /** Morceaux sans fichier, anciens d'au moins une heure. */
+  orphans(ref: ObjectRef, remove: boolean): Promise<{ count: number }>;
+  /** Compacte la collection ; retourne les octets rendus. */
+  compact(ref: ObjectRef): Promise<{ freed: number }>;
   /** `$set` ou `$unset` d'un champ sur des documents désignés par leur clé ; retourne le nombre trouvé. */
   modify(ref: ObjectRef, keys: Values[], change: { set?: { path: string; value: string }; unset?: string }): Promise<number>;
   removeMany(ref: ObjectRef, keys: Values[]): Promise<number>;
-  aggregate(ref: ObjectRef, pipeline: string, options: { limit: number; signal?: AbortSignal }, user: DocumentUser): Promise<Omit<MongoAggregateResult, 'durationMs'>>;
+  /** Tous les documents filtrés, un par un, en Extended JSON compact. */
+  stream(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, user: DocumentUser): AsyncGenerator<string>;
+  /** Ce qu'une opération en lot toucherait. */
+  affected(ref: ObjectRef, selection: Selection, change: BulkChange | undefined, user: DocumentUser): Promise<MongoAffected>;
+  /** Modifie, ou supprime sans `change`, par lots ; retourne le nombre de documents traités. */
+  batch(ref: ObjectRef, selection: Selection, change: BulkChange | undefined, user: DocumentUser, options: { signal: AbortSignal; progress: (done: number) => void }): Promise<number>;
+  load(ref: ObjectRef, rows: ImportRow[], options: { stopOnError: boolean }): Promise<MongoImportReport>;
+  explain(ref: ObjectRef, query: Pick<DocumentQuery, 'filter' | 'sort'>, user: DocumentUser): Promise<MongoExplain>;
+  aggregate(ref: ObjectRef, pipeline: string, options: { limit: number; signal?: AbortSignal; preview?: boolean }, user: DocumentUser): Promise<Omit<MongoAggregateResult, 'durationMs'>>;
+}
+
+/** `keys` désigne des documents un par un ; sinon `filter` (vide : tous). */
+export interface Selection {
+  filter?: string;
+  keys?: Values[];
 }
 
 /** Ce que les garde-fous doivent savoir de l'utilisateur. */

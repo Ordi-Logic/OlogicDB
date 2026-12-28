@@ -1,10 +1,11 @@
+import i18n from '../../i18n';
 import { wrapperOf } from '@ologicdb/shared/model';
 
 export type Json = Record<string, unknown>;
 export const isDocument = (v: unknown): v is Json => !!v && typeof v === 'object' && !Array.isArray(v) && !wrapperOf(v);
 
 export function bytes(n: number): string {
-  const units = ['o', 'Ko', 'Mo', 'Go', 'To'];
+  const units = i18n.language === 'fr' ? ['o', 'Ko', 'Mo', 'Go', 'To'] : ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = n > 0 ? Math.min(Math.floor(Math.log2(n) / 10), units.length - 1) : 0;
   return `${(n / 1024 ** i).toLocaleString(undefined, { maximumFractionDigits: i ? 1 : 0 })} ${units[i]}`;
 }

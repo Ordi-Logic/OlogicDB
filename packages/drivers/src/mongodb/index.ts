@@ -4,7 +4,10 @@ import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig } from '
 import { mongoAdmin } from './admin';
 import { dedicated, pooled } from './client';
 import { mongoData } from './data';
+import { mongoGridfs } from './gridfs';
 import { mongoQuery } from './query';
+import { mongoServer } from './server';
+import { mongoTools } from './tools';
 import { mongoTree } from './tree';
 
 const SAMPLE = 100;
@@ -18,7 +21,12 @@ export function mongodb(config: ConnectionConfig): Adapter {
     ...mongoAdmin(run, authDb),
     // Une requête saisie s'interrompt en fermant son client : il n'est donc pas partagé.
     ...mongoQuery(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
-    documents: mongoTree(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
+    documents: {
+      ...mongoTree(run, dedicated(config), config.timeoutMs ?? TIMEOUT_MS),
+      ...mongoTools(run, config, config.timeoutMs ?? TIMEOUT_MS),
+      ...mongoGridfs(run, config, config.timeoutMs ?? TIMEOUT_MS),
+      ...mongoServer(run),
+    },
 
     test: () => dedicated(config)(async (c) => {
       const admin = c.db('admin');

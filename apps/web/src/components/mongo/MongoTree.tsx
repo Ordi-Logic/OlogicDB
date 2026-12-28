@@ -17,6 +17,7 @@ export interface ActiveObject {
   database: string;
   name: string;
   section: ObjectSection;
+  bucket?: boolean;
 }
 
 /** Au plus quatre listes de collections à la fois : le filtre les demande pour toutes les bases. */
@@ -110,7 +111,7 @@ function Collection({ node, database, ctx }: { node: CollectionNode; database: s
   };
   const kind = view ? 'view' : node.type === 'timeseries' ? 'timeseries' : 'collection';
   const part = (section: ObjectSection, icon: IconName, label: string) => (
-    <Item icon={icon} label={label} active={current && active.section === section} onSelect={() => onOpen(target, section)} />
+    <Item icon={icon} label={label} active={current && !active.bucket && active.section === section} onSelect={() => onOpen(target, section)} />
   );
   return (
     <Item
@@ -127,6 +128,8 @@ function Collection({ node, database, ctx }: { node: CollectionNode; database: s
       {part('data', 'braces', t('mongo.documents'))}
       {part('aggregate', 'pipeline', t('mongo.aggregation'))}
       {!view && part('index', 'index', t('mongo.index'))}
+      {part('schema', 'columns', t('mongo.schema'))}
+      {!view && kind !== 'timeseries' && part('validation', 'authentication', t('mongo.validation'))}
       {part('info', 'info', t('mongo.info'))}
       {node.views.length > 0 && (
         <Item
@@ -148,6 +151,10 @@ function Bucket({ name, database, ctx }: { name: string; database: string; ctx: 
   const { connection, onOpen, active, expansion } = ctx;
   const parts = [`${name}.files`, `${name}.chunks`];
   const current = active?.database === database && parts.includes(active.name);
+  const target: ObjectTarget = { connectionId: connection.id, connectionName: connection.name, engine: connection.engine, database, name: parts[0]!, kind: 'collection', bucket: true };
+  const part = (section: ObjectSection, icon: IconName, label: string) => (
+    <Item icon={icon} label={label} active={current && !!active.bucket && active.section === section} onSelect={() => onOpen(target, section)} />
+  );
   const path = [database, name, 'bucket'];
   const open = expansion.isOpen(path, current);
   const node = (collection: string): CollectionNode => ({ kind: 'collection', name: collection, type: 'collection', views: [] });
@@ -160,10 +167,13 @@ function Bucket({ name, database, ctx }: { name: string; database: string; ctx: 
       active={current && !open}
       open={open}
       onToggle={() => expansion.toggle(path, current)}
-      onSelect={() => onOpen({ connectionId: connection.id, connectionName: connection.name, engine: connection.engine, database, name: parts[0]!, kind: 'collection' })}
+      onSelect={() => onOpen(target)}
       title={t('tree.open', { name })}
     >
+      {part('files', 'folder', t('mongo.files.title'))}
       {parts.map((p) => <Collection key={p} node={node(p)} database={database} ctx={ctx} />)}
+      {part('index', 'index', t('mongo.index'))}
+      {part('info', 'info', t('mongo.info'))}
     </Item>
   );
 }

@@ -64,7 +64,7 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 
 ## MongoDB
 
-- **Connexion** : par hôte et identifiants, ou par URI (`mongodb://`, `mongodb+srv://`). L'URI est chiffrée et n'est réaffichée qu'avec le mot de passe masqué. Les clients sont réutilisés puis fermés après 5 minutes d'inactivité.
+- **Connexion** : par hôte et identifiants, par formulaire guidé (serveur seul, jeu de répliques, SRV/Atlas, cluster ; authentification, TLS et options), ou par URI brute. Une URI aux options inconnues du formulaire reste en saisie brute. L'URI est chiffrée et n'est réaffichée qu'avec le mot de passe masqué ; la modifier par le formulaire demande de retaper le mot de passe. Les clients sont réutilisés puis fermés après 5 minutes d'inactivité.
 - **Arbre** : les vues sont rangées sous leur source ; `X.files` et `X.chunks` forment un bucket ; les collections `system.*` et `_trash_*` sont masquées par défaut. Le filtre porte sur les noms des bases, collections et vues. Le dépliage est mémorisé par connexion, dans le navigateur.
 - **Bases et collections** : cliquer une connexion liste les bases ; cliquer une base liste ses collections avec leurs tailles (300 au plus pour les statistiques).
 - **Documents** : affichage en tableau, arbre ou JSON ; colonnes masquables, déplaçables, redimensionnables et « à plat » ; tri sur plusieurs colonnes (Maj+clic). Le filtre se saisit en lignes ou en JSON. Sans filtre et trié par `_id`, les pages suivantes sont lues à partir du dernier document, sans recompter depuis le début.
@@ -74,6 +74,17 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **Index** : liste, création (un ou plusieurs champs, unique, sparse, expiration TTL, options en JSON) et suppression, sauf `_id_`.
 - **Agrégation** : pipeline en JSON, résultats en tableau, arbre ou JSON (100, 1 000 ou 10 000 au plus), historique et favoris. Une étape `$out` ou `$merge` écrit dans la base : elle demande confirmation. Les exécutions sont inscrites au journal.
 - **Garde-fous**, vérifiés par le serveur à toute profondeur, dans les filtres, les agrégations, les vues et l'éditeur de requêtes : `$where`, `$function`, `$accumulator` (et `mapReduce`) sont réservés aux administrateurs ; `$out` et `$merge` sont refusés aux lecteurs, et dans le pipeline d'une vue à tous. Les bases `admin`, `local` et `config` ne peuvent pas être supprimées. Un éditeur garde les commandes brutes : la protection stricte reste celle du compte MongoDB de la connexion.
+- **Formulaire typé** : un document se saisit aussi champ par champ, avec son type ; le `$jsonSchema` de la collection propose les champs et les valeurs.
+- **En lot** (éditeurs) : modifier ou supprimer la sélection ou tous les documents d'un filtre. Un aperçu annonce le nombre et cinq exemples ; la tâche se suit et s'annule, et elle est refusée si le nombre a changé. Tout supprimer demande de retaper le nom. La tâche vit en mémoire : un redémarrage du serveur l'interrompt, sans annuler ce qui est fait.
+- **Export et import** : tout le résultat filtré en JSON, NDJSON ou CSV, envoyé en flux. Import JSON, NDJSON ou CSV avec aperçu et rapport par document (100 000 documents et 10 Mo au plus).
+- **Explain** : parcours complet ou index utilisé, documents et clés lus, tri en mémoire, et index proposé (égalité, tri, plage).
+- **Agrégation visuelle** : étapes à activer, déplacer et prévisualiser. L'aperçu n'exécute jamais `$out` ni `$merge`.
+- **Historique et favoris** des filtres et des pipelines. L'historique garde au plus 50 entrées par collection, dans la limite commune de 100 par utilisateur et par connexion.
+- **Schéma** : types et présence des champs sur 1 000 documents, valeurs les plus fréquentes, ouvertes en filtre d'un clic.
+- **Validation** : règle `$jsonSchema` en lignes ou en JSON, proposée d'après un échantillon et testée sur les documents existants avant d'être enregistrée.
+- **Collections** plafonnées, séries temporelles et buckets GridFS à la création ; compactage (un jeu de répliques peut le refuser sur son primaire).
+- **GridFS** : envoi (glisser-déposer), recherche, téléchargement, nom et métadonnées, suppression, morceaux orphelins de plus d'une heure. Aperçu des images, PDF, sons, vidéos et textes jusqu'à 2 Mo ; HTML et SVG ne sont montrés que comme du texte.
+- **Serveur** (administrateurs) : état en temps réel, opérations en cours et leur arrêt, comptes, rôles et privilèges, console `runCommand`.
 - Un document de plus d'un million de caractères est abrégé et ne peut pas être modifié.
 - **Compte aux droits limités** à certaines collections : MongoDB ne donne que leurs noms, les vues restent alors à la racine.
 

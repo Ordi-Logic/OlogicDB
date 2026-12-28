@@ -123,7 +123,7 @@ export function DatabasePage({ target, userId, canWrite, onOpen, onChanged }: Pr
                   <td>
                     <button
                       className="link"
-                      onClick={() => onOpen({ ...target, name: r.open, kind: r.type === 'view' ? 'view' : 'collection' })}
+                      onClick={() => onOpen({ ...target, name: r.open, kind: r.type === 'view' ? 'view' : 'collection', bucket: r.type === 'bucket' })}
                     >
                       {r.name}
                     </button>

@@ -4,6 +4,7 @@ import type { Collection, Document, MongoClient } from 'mongodb';
 import type { Filter, Values } from '@ologicdb/shared';
 import { DataError, type DataAccess, type RawPage } from '../types';
 import type { Run } from './client';
+import { removeChunks } from './gridfs';
 import { cellValue, parseDocument, parseValue, stringify } from './ejson';
 import { inferColumns } from './index';
 
@@ -139,8 +140,10 @@ export function mongoData(run: Run, timeoutMs: number): DataAccess {
 
     remove: ({ database, name }, key) =>
       run(async (c) => {
-        const result = await c.db(database).collection(name).deleteOne(parseKey(key), options);
+        const filter = parseKey(key);
+        const result = await c.db(database).collection(name).deleteOne(filter, options);
         if (result.deletedCount !== 1) throw new DataError('row_not_found');
+        await removeChunks(c.db(database), name, [(filter._id as { $eq: unknown }).$eq]);
       }),
   };
 }

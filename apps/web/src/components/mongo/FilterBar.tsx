@@ -12,9 +12,11 @@ const pretty = (filter: object) => (Object.keys(filter).length ? JSON.stringify(
 /** Saisie du filtre en lignes ou en JSON ; `onApply` reçoit toujours du JSON. */
 export function FilterBar({ fields, applied, onApply }: { fields: MongoField[]; applied: string; onApply: (filter: string) => void }) {
   const { t } = useTranslation();
-  const [mode, setMode] = useState<'visual' | 'json'>('visual');
-  const [visual, setVisual] = useState<VisualFilter>({ combinator: 'and', rows: [] });
-  const [text, setText] = useState('');
+  // Filtre reçu d'ailleurs (favori, schéma) : en lignes s'il y tient, sinon en JSON.
+  const [initial] = useState(() => fromFilter(applied));
+  const [mode, setMode] = useState<'visual' | 'json'>(initial ? 'visual' : 'json');
+  const [visual, setVisual] = useState<VisualFilter>(initial ?? { combinator: 'and', rows: [] });
+  const [text, setText] = useState(applied);
   const [complex, setComplex] = useState(false);
   const editor = useRef<{ text: () => string; setValue: (v: string) => void } | null>(null);
 
