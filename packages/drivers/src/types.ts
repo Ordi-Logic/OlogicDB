@@ -72,8 +72,12 @@ export interface QueryAccess {
   runQuery(database: string, text: string, options: RunOptions): Promise<RawSet[]>;
   /** Requête du constructeur visuel ; `text` est sa forme lisible. */
   build(database: string, spec: BuilderSpec, options: RunOptions): Promise<{ text: string; set: RawSet }>;
-  /** Tables et colonnes d'une base, pour l'autocomplétion et le constructeur. */
-  listColumns(database: string): Promise<TableColumns[]>;
+  /**
+   * Tables et colonnes d'une base, pour l'autocomplétion, le constructeur et l'assistant.
+   * MongoDB ne donne que les collections, sauf avec `sampleFields` : les champs sont alors
+   * déduits d'un échantillon de documents (50 collections au plus).
+   */
+  listColumns(database: string, options?: { sampleFields?: boolean }): Promise<TableColumns[]>;
 }
 
 /** Opération d'administration préparée : ce qui sera exécuté, puis son exécution. */

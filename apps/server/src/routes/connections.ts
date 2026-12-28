@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createAdapter, type Adapter, type ConnectionConfig } from '@ologicdb/drivers';
 import { connectionSchema, type Connection, type ConnectionSummary } from '@ologicdb/shared';
+import { loadAiSettings } from '../ai/settings';
 import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
@@ -11,12 +12,14 @@ import { remote } from '../remote';
 import { resolveSqlitePath } from '../sqlitePath';
 import type { StoredConnection, StoredUser } from '../store';
 import { adminRoutes } from './admin';
+import { assistantRoutes } from './ai';
 import { dataRoutes } from './data';
 import { queryRoutes } from './query';
 
 const publicConnection = ({ passwordEnc, readPasswordEnc, ...c }: StoredConnection): Connection => ({
   ...c,
   readUsername: c.readUsername ?? '',
+  ai: !!c.ai,
   hasPassword: !!passwordEnc,
   hasReadPassword: !!readPasswordEnc,
 });
@@ -91,9 +94,12 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/connections', async (req) => {
     const user = await requireUser(ctx, req);
     const all = await ctx.repo().listConnections();
-    const summary = (c: StoredConnection): ConnectionSummary => ({ id: c.id, name: c.name, engine: c.engine, canQuery: canQuery(user, c) });
+    const { enabled } = await loadAiSettings(ctx);
+    const summary = (c: StoredConnection): ConnectionSummary => ({
+      id: c.id, name: c.name, engine: c.engine, canQuery: canQuery(user, c), assistant: enabled && !!c.ai && canQuery(user, c),
+    });
     return user.role === 'admin'
-      ? all.map((c) => ({ ...publicConnection(c), canQuery: true }))
+      ? all.map((c) => ({ ...publicConnection(c), canQuery: true, assistant: enabled && !!c.ai }))
       : all.filter((c) => canAccess(user, c)).map(summary);
   });
 
@@ -138,6 +144,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
 
   dataRoutes(app, ctx, { authorized, open });
   queryRoutes(app, ctx, { authorized, open });
+  assistantRoutes(app, ctx, { authorized, open });
   adminRoutes(app, ctx, { authorized, open });
 
   app.get<Id>('/api/connections/:id/databases', async (req) => {

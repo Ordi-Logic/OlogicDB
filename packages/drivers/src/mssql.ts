@@ -263,7 +263,7 @@ export function mssql(config: ConnectionConfig): Adapter {
       run(database, async (q) =>
         toTables(
           await q(
-            `select top 20000 schema_name(o.schema_id) as s, o.name as t, c.name as c
+            `select top 20000 schema_name(o.schema_id) as s, o.name as t, c.name as c, type_name(c.user_type_id) as y
                from sys.objects o join sys.columns c on c.object_id = o.object_id
               where o.type in ('U','V') order by 1, 2, c.column_id`,
           ),

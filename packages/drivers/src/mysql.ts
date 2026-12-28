@@ -225,7 +225,7 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
       run(async (q) =>
         toTables(
           await q(
-            `select table_name as t, column_name as c from information_schema.columns
+            `select table_name as t, column_name as c, data_type as y from information_schema.columns
               where table_schema = ? order by 1, ordinal_position limit 20000`,
             [database],
           ),

@@ -109,15 +109,24 @@ export function sqlite(config: ConnectionConfig): Adapter {
     runQuery: (_database, text, { maxRows, signal }) =>
       runSqlite({ file: config.file, readonly: !!config.readOnly, sql: text, maxRows }, queryTimeout(config), signal),
 
+    // Objet par objet : une vue cassée (table disparue) ne doit pas cacher tout le schéma.
     listColumns: () =>
-      run(async (q) =>
-        toTables(
-          await q(
-            `select m.name as t, p.name as c from sqlite_schema m, pragma_table_info(m.name) p
-              where m.type in ('table','view') and m.name not like 'sqlite\\_%' escape '\\' order by 1, p.cid limit 20000`,
-          ),
-        ),
-      ),
+      session('main', false, async (exec) => {
+        const { rows: objects } = await exec(
+          "select name from sqlite_schema where type in ('table','view') and name not like 'sqlite\\_%' escape '\\' order by 1",
+        );
+        const columns: { t: string; c: string; y: string }[] = [];
+        for (const { name } of objects as { name: string }[]) {
+          if (columns.length >= 20_000) break;
+          try {
+            const { rows } = await exec('select name as c, type as y from pragma_table_info(?)', [name]);
+            columns.push(...(rows as { c: string; y: string }[]).map((r) => ({ t: name, ...r })));
+          } catch {
+            // Illisible : absent de la liste, comme il le serait d'une requête.
+          }
+        }
+        return toTables(columns.slice(0, 20_000));
+      }),
 
     test: () => run(async (q) => {
       await q('select count(*) from sqlite_schema'); // échoue si le fichier n'est pas une base SQLite

@@ -26,6 +26,8 @@ export interface ConnectionSummary {
   engine: Engine;
   /** L'utilisateur courant peut saisir des requêtes. */
   canQuery: boolean;
+  /** L'assistant IA lui est proposé sur cette connexion. */
+  assistant: boolean;
 }
 export interface Capabilities {
   schemas: boolean;
@@ -115,6 +117,8 @@ export interface TableColumns {
   schema?: string;
   name: string;
   columns: string[];
+  /** Types des colonnes, dans le même ordre, quand le moteur les fournit. */
+  types?: string[];
 }
 
 export const AGGREGATES = ['count', 'sum', 'avg', 'min', 'max'] as const;
@@ -145,7 +149,7 @@ export interface SavedQuery {
   ok?: boolean;
 }
 
-export const DATA_ACTIONS = ['insert', 'update', 'delete', 'export', 'query', 'import', 'ddl', 'dbuser'] as const;
+export const DATA_ACTIONS = ['insert', 'update', 'delete', 'export', 'query', 'import', 'ddl', 'dbuser', 'ai'] as const;
 export const SECURITY_ACTIONS = ['login', 'login_failed', 'user', 'connection', 'settings'] as const;
 export const AUDIT_CATEGORIES = ['data', 'security'] as const;
 export type AuditAction = (typeof DATA_ACTIONS)[number] | (typeof SECURITY_ACTIONS)[number];
@@ -301,3 +305,28 @@ export interface AuthProviders {
   oidc: { label: string } | null;
 }
 export const OIDC_CALLBACK_PATH = '/api/auth/oidc/callback';
+
+export const AI_PROVIDERS = ['anthropic', 'openai'] as const;
+export const AI_DEFAULT_MODEL = 'claude-opus-5-6';
+export interface AiSettings {
+  enabled: boolean;
+  /** `openai` : tout serveur compatible avec cette API, y compris un modèle local. */
+  provider: (typeof AI_PROVIDERS)[number];
+  /** Vide : l'adresse officielle d'Anthropic. */
+  baseUrl: string;
+  model: string;
+}
+export interface AiSettingsView extends AiSettings {
+  hasApiKey: boolean;
+}
+export interface AiPrompt {
+  system: string;
+  message: string;
+  /** Le schéma est trop grand : une partie des tables n'est pas envoyée. */
+  partial: boolean;
+}
+export interface AiSuggestion {
+  query: string;
+  explanation: string;
+  partial: boolean;
+}

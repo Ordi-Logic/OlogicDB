@@ -181,7 +181,7 @@ export function postgres(config: ConnectionConfig): Adapter {
       run(database, async (q) =>
         toTables(
           await q(
-            `select table_schema as s, table_name as t, column_name as c from information_schema.columns
+            `select table_schema as s, table_name as t, column_name as c, data_type as y from information_schema.columns
               where table_schema not in ('pg_catalog','information_schema') order by 1, 2, ordinal_position limit 20000`,
           ),
         ),

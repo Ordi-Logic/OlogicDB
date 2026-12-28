@@ -138,7 +138,10 @@ describe.each(targets)('requêtes $engine', ({ engine, config, database, schema,
 
   it.runIf(enabled)('liste tables et colonnes', async () => {
     const tables = await db.listColumns(database);
-    expect(tables.find((t) => t.name === 'qorder')).toEqual({ ...(schema ? { schema } : {}), name: 'qorder', columns: ['id', 'client_id', 'amount'] });
+    const order = tables.find((t) => t.name === 'qorder')!;
+    expect(order).toMatchObject({ ...(schema ? { schema } : {}), name: 'qorder', columns: ['id', 'client_id', 'amount'] });
+    expect(order.types).toHaveLength(3);
+    expect(order.types!.every(Boolean)).toBe(true);
   });
 
   it.runIf(enabled)('construit filtres, tri et jointure', async () => {
@@ -207,6 +210,16 @@ describe('garde-fous SQLite', () => {
     await expect(db.runQuery('main', text, options)).rejects.toMatchObject({ code: 'forbidden_statement' });
   });
 
+  it('liste le reste du schéma malgré une vue cassée', async () => {
+    const raw = new Database(file);
+    raw.exec('create table temporaire (x); create view casse as select x from temporaire; drop table temporaire');
+    raw.close();
+    const names = (await db.listColumns('main')).map((t) => t.name);
+    expect(names).toContain('qorder');
+    expect(names).not.toContain('casse');
+    await db.runQuery('main', 'drop view casse', options);
+  });
+
   it('n’écrit pas quand la connexion est en lecture seule', async () => {
     const readOnly = createAdapter({ ...base, engine: 'sqlite', file, readOnly: true });
     await expect(readOnly.runQuery('main', 'delete from qorder', options)).rejects.toThrow(/readonly/i);
@@ -242,6 +255,14 @@ describe.runIf(IT)('requêtes mongodb', () => {
     for (const text of ['db.clients.find()', '{oups', '[]', '{"find": {}}']) {
       await expect(db.runQuery('querytest', text, options)).rejects.toMatchObject({ code: 'invalid_query' });
     }
+  });
+
+  it('ne lit les champs qu’à la demande, et ne rend que leurs noms et types', async () => {
+    expect(await db.listColumns('querytest')).toContainEqual({ name: 'clients', columns: [] });
+    const clients = (await db.listColumns('querytest', { sampleFields: true })).find((t) => t.name === 'clients')!;
+    expect(clients.columns).toEqual(['_id', 'code', 'name']);
+    expect(clients.types).toEqual(['ObjectId', 'number', 'string']);
+    expect(JSON.stringify(clients)).not.toContain('Ada');
   });
 
   it('construit filtres, jointure, tri et agrégats', async () => {

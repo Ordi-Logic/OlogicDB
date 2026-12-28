@@ -3,6 +3,7 @@ import { lazy, Suspense, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { QUERY_LIMITS, type ResultSet, type SavedQuery, type TableColumns } from '@ologicdb/shared/model';
 import { api } from '../api';
+import { Assistant } from './Assistant';
 import { ResultGrid } from './ResultGrid';
 import type { DatabaseTarget } from './Tree';
 import { ErrorMessage } from './ui';
@@ -11,7 +12,7 @@ const CodeEditor = lazy(() => import('./CodeEditor'));
 
 const MONGO_TEMPLATE = '{\n  "collection": "",\n  "find": {},\n  "limit": 100\n}';
 
-export function QueryTab({ target, initial }: { target: DatabaseTarget; initial?: string }) {
+export function QueryTab({ target, initial, assistant }: { target: DatabaseTarget; initial?: string; assistant: boolean }) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const mongo = target.engine === 'mongodb';
@@ -101,9 +102,20 @@ export function QueryTab({ target, initial }: { target: DatabaseTarget; initial?
         </label>
         {mongo && <small>{t('query.mongoHelp')}</small>}
       </div>
+      {assistant && (
+        <Assistant
+          url={url}
+          database={target.database}
+          onQuery={(query) => {
+            editor.current?.setValue(query);
+            setText(query);
+          }}
+        />
+      )}
       <Suspense fallback={<p>{t('common.loading')}</p>}>
         <CodeEditor
-          initial={start}
+          // L'éditeur se charge à la demande : un texte reçu entre-temps ne doit pas se perdre.
+          initial={text}
           language={mongo ? 'json' : 'sql'}
           tables={tables.data ?? []}
           label={t('query.editor')}

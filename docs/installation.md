@@ -177,6 +177,16 @@ Un groupe se désigne par son nom (`dba`) ou son DN complet.
 - Désactiver LDAP ou le SSO ferme immédiatement les sessions correspondantes.
 - Deux comptes ne peuvent pas porter le même identifiant. Un compte SSO dont le nom existe déjà (local ou LDAP) est refusé : supprimez ou renommez l'ancien côté source.
 
+## Assistant IA (facultatif)
+
+1. Onglet **Assistant IA** : choisissez le fournisseur.
+   - **Claude** : créez une clé d'API sur la [console Anthropic](https://platform.claude.com/) et saisissez-la. L'adresse reste vide. Le modèle par défaut, `claude-opus-5-6`, exige une conservation des données de 30 jours (sinon : `claude-opus-5-5`).
+   - **Serveur compatible OpenAI** : adresse avec le chemin de version (`http://serveur:11434/v1` pour Ollama), nom du modèle, clé si le serveur en demande une. Avec Docker, `localhost` désigne le conteneur : indiquez l'adresse réelle du serveur.
+2. **Tester**, puis **Enregistrer**. Le test envoie une courte demande, qui peut être facturée.
+3. Onglet **Connexions** : cochez « Proposer l'assistant IA sur cette connexion » pour chaque connexion concernée.
+
+Le serveur OlogicDB doit pouvoir joindre le fournisseur (pour Claude : `https://api.anthropic.com`). Seuls la question et le schéma (noms et types) sont envoyés ; vérifiez que cela convient à vos règles de confidentialité. Chaque adresse est limitée à 20 demandes par minute.
+
 ## Sauvegarde, restauration, mise à jour
 
 Le dossier de données contient la clé maître (`secret.key`), l'emplacement de la configuration et, avec SQLite, la configuration elle-même. **Sans la clé maître, les mots de passe et secrets enregistrés sont perdus.** La sauvegarde est donc sensible : protégez-la.
@@ -218,5 +228,6 @@ Mise à jour : sauvegardez, récupérez la nouvelle version, puis `docker compos
 | Certificat refusé (LDAPS ou SSO) | fournissez l'autorité avec `NODE_EXTRA_CA_CERTS` plutôt que de désactiver la vérification |
 | Jeton d'installation introuvable | il change à chaque démarrage tant que l'installation n'est pas faite |
 | Connexion MySQL 8 refusée pour un compte neuf | activez TLS sur la connexion |
+| « Le fournisseur d'IA n'a pas répondu correctement » | le bouton **Tester** de l'onglet Assistant IA affiche la cause (clé, modèle, adresse) ; voir aussi les journaux |
 
 Les connexions, les échecs et les changements de comptes, de connexions et de réglages sont dans **Journal › Accès et configuration**.

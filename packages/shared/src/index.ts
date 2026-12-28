@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGGREGATES, DEFAULT_ROLES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, ROLES, THEMES } from './model';
+import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, DEFAULT_ROLES, ENGINES, FILTER_OPS, GRANT_LEVELS, IMPORT_MAX_SIZE, LANGUAGES, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -45,6 +45,8 @@ export const connectionSchema = z
     /** MongoDB : enregistrement DNS SRV (mongodb+srv). */
     srv: z.boolean().default(false),
     userIds: z.array(z.string()).default([]),
+    /** L'assistant IA peut recevoir le schéma de cette connexion. */
+    ai: z.boolean().default(false),
   })
   .superRefine((c, ctx) => {
     const required = c.engine === 'sqlite' ? 'file' : 'host';
@@ -214,3 +216,17 @@ export const oidcSchema = z
 
 export const authSettingsSchema = z.object({ ldap: ldapSchema, oidc: oidcSchema });
 export type AuthSettingsInput = z.input<typeof authSettingsSchema>;
+
+export const aiSettingsSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    provider: z.enum(AI_PROVIDERS).default('anthropic'),
+    baseUrl: z.string().trim().max(500).regex(/^(https?:\/\/[^\s?#]+)?$/).default(''),
+    model: z.string().trim().min(1).max(200).default(AI_DEFAULT_MODEL),
+    /** Absent à la mise à jour : la clé enregistrée est conservée. */
+    apiKey: z.string().max(500).optional(),
+  })
+  .superRefine((s, ctx) => {
+    if (s.enabled && s.provider === 'openai' && !s.baseUrl) ctx.addIssue({ code: 'custom', path: ['baseUrl'], message: 'required' });
+  });
+export const assistantSchema = z.object({ db: database, question: z.string().trim().min(1).max(4000) });

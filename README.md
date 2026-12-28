@@ -15,9 +15,10 @@ Disponible :
 - constructeur visuel : jointures, filtres, tri, agrégats ;
 - administration : bases, tables et collections, colonnes, index, vues, comptes des bases, import CSV et JSON ;
 - journal des écritures, exportations, imports, changements de structure, requêtes saisies, connexions et changements de configuration (administrateurs) ;
+- assistant IA facultatif, qui propose une requête à partir d'une question ;
 - interface français / anglais, thèmes clair, sombre et système.
 
-À venir : assistant IA, application de bureau.
+À venir : application de bureau.
 
 **[Guide d'installation](docs/installation.md)** : Docker ou service système, HTTPS, LDAP, SSO, sauvegarde.
 
@@ -61,6 +62,17 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **MySQL 8 sans TLS** : la première authentification d'un compte `caching_sha2_password` est refusée par le pilote. Activez TLS sur la connexion, notamment pour un compte en lecture seule fraîchement créé.
 - **Droits** : les niveaux « lecture », « lecture et écriture » et « tous les droits » portent sur la base affichée. Sous PostgreSQL ils couvrent les schémas existants et les tables que créera ensuite le compte de la connexion.
 - Les clés étrangères et les schémas se gèrent dans l'éditeur de requêtes.
+
+## Assistant IA
+
+Désactivé par défaut. Un administrateur l'active dans l'onglet **Assistant IA**, puis connexion par connexion. Il apparaît alors dans l'éditeur de requêtes pour les utilisateurs qui peuvent saisir des requêtes.
+
+- **Envoyé au fournisseur** : la question, le moteur, le nom de la base, les noms et types des tables et colonnes. Jamais de lignes. MongoDB : les champs sont déduits d'un échantillon de 20 documents par collection (50 collections au plus). Ces noms peuvent eux-mêmes être sensibles : « Voir ce qui est envoyé » montre le texte exact.
+- **Rien n'est exécuté** : la requête proposée va dans l'éditeur (Ctrl+Z rétablit le texte précédent). Relisez-la : un modèle peut se tromper.
+- **Fournisseurs** : Claude (API Anthropic, clé requise, modèle `claude-opus-5-6` par défaut) ou tout serveur compatible OpenAI, par exemple Ollama sur votre réseau (`http://localhost:11434/v1`), auquel cas le schéma peut ne pas sortir de chez vous.
+- **Claude** : la demande est facturée sur votre compte. Le modèle par défaut exige une conservation des données de 30 jours ; si votre organisation n'en conserve aucune, choisissez `claude-opus-5-5`. Pour les modèles récents, si les filtres de sécurité refusent une demande, l'API la confie automatiquement à un autre modèle (`fallbacks`), facturé à son propre tarif.
+
+Les questions posées sont inscrites au journal. La clé d'API est chiffrée comme les mots de passe des connexions, et il faut la ressaisir si l'adresse ou le fournisseur change.
 
 ## Limites de l'édition
 

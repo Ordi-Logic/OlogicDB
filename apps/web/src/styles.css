@@ -126,3 +126,6 @@ a.button:hover { background: var(--hover); }
 .auth-settings { display: flex; flex-direction: column; gap: 12px; max-width: 640px; }
 .auth-settings p { margin: 0; }
 .views { flex: none; }
+.assistant textarea { width: 100%; box-sizing: border-box; }
+.assistant p { margin: 4px 0; }
+.assistant pre { max-height: 240px; overflow: auto; white-space: pre-wrap; border: 1px solid var(--border); border-radius: 6px; padding: 8px; font-size: 12px; }

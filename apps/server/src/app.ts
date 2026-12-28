@@ -6,6 +6,7 @@ import Fastify, { type FastifyError } from 'fastify';
 import { ZodError } from 'zod';
 import type { AppContext } from './context';
 import { HttpError } from './errors';
+import { aiSettingsRoutes } from './routes/ai';
 import { authRoutes } from './routes/auth';
 import { authSettingsRoutes } from './routes/authSettings';
 import { connectionRoutes } from './routes/connections';
@@ -46,6 +47,7 @@ export async function buildApp(ctx: AppContext, options: { logger?: boolean } = 
   setupRoutes(app, ctx);
   authRoutes(app, ctx);
   authSettingsRoutes(app, ctx);
+  aiSettingsRoutes(app, ctx);
   userRoutes(app, ctx);
   connectionRoutes(app, ctx);
 

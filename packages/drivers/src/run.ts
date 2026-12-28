@@ -33,10 +33,13 @@ export async function cancellable<T>(signal: AbortSignal | undefined, cancel: ()
   }
 }
 
-export const toTables = (rows: { s?: string | null; t: string; c: string }[]): TableColumns[] =>
+export const toTables = (rows: { s?: string | null; t: string; c: string; y?: string | null }[]): TableColumns[] =>
   groupBy(
     rows,
     (r) => JSON.stringify([r.s, r.t]),
-    (r): TableColumns => ({ ...(r.s ? { schema: r.s } : {}), name: r.t, columns: [] }),
-    (table, r) => table.columns.push(r.c),
+    (r): TableColumns => ({ ...(r.s ? { schema: r.s } : {}), name: r.t, columns: [], types: [] }),
+    (table, r) => {
+      table.columns.push(r.c);
+      table.types!.push(r.y ?? '');
+    },
   );

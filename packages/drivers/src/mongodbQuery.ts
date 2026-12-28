@@ -1,10 +1,13 @@
 import { EJSON } from 'bson';
 import type { Document, MongoClient } from 'mongodb';
-import type { BuilderSpec, ColumnRef } from '@ologicdb/shared';
+import type { BuilderSpec, ColumnRef, TableColumns } from '@ologicdb/shared';
 import { inferColumns } from './mongodb';
 import { relaxed, toMongoFilter } from './mongodbData';
 import { cancellable } from './run';
 import { DataError, type QueryAccess, type RawSet, type RawValue, type RunOptions } from './types';
+
+const SAMPLED_COLLECTIONS = 50;
+const FIELD_SAMPLE = 20;
 
 type Run = <T>(fn: (client: MongoClient) => Promise<T>) => Promise<T>;
 
@@ -156,13 +159,21 @@ export function mongoQuery(run: Run, timeoutMs: number): QueryAccess {
       );
     },
 
-    listColumns: (database) =>
+    listColumns: (database, { sampleFields = false } = {}) =>
       run(async (c) => {
-        const list = await c.db(database).listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray();
-        return list
+        const db = c.db(database);
+        const list = await db.listCollections({}, { nameOnly: true, authorizedCollections: true }).toArray();
+        const tables: TableColumns[] = list
           .filter((o) => !o.name.startsWith('system.'))
           .map((o) => ({ name: o.name, columns: [] }))
           .sort((a, b) => a.name.localeCompare(b.name));
+        for (const table of sampleFields ? tables.slice(0, SAMPLED_COLLECTIONS) : []) {
+          const docs = await db.collection(table.name).aggregate([{ $sample: { size: FIELD_SAMPLE } }], { maxTimeMS: timeoutMs }).toArray();
+          const fields = inferColumns(docs);
+          table.columns = fields.map((f) => f.name);
+          table.types = fields.map((f) => f.type);
+        }
+        return tables;
       }),
   };
 }

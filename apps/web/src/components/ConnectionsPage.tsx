@@ -8,7 +8,7 @@ import { ErrorMessage, Field } from './ui';
 
 const empty: ConnectionInput = {
   name: '', engine: 'postgres', host: 'localhost', port: 5432, username: '', readUsername: '', database: '', file: '',
-  tls: false, tlsVerify: true, srv: false, userIds: [],
+  tls: false, tlsVerify: true, srv: false, userIds: [], ai: false,
 };
 
 function ConnectionForm({ connection, onDone }: { connection: Connection | null; onDone: () => void }) {
@@ -117,6 +117,13 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
             {u.username} ({t(`roles.${u.role}`)})
           </label>
         ))}
+      </fieldset>
+      <fieldset>
+        <legend>{t('nav.assistant')}</legend>
+        <label className="check">
+          <input type="checkbox" checked={!!form.ai} onChange={(e) => set({ ai: e.target.checked })} /> {t('connections.ai')}
+        </label>
+        <small>{t(mongo ? 'connections.aiHelpDocuments' : 'connections.aiHelp')}</small>
       </fieldset>
       {test.data && <p className="success">{t('connections.testOk', { version: test.data.version })}</p>}
       <ErrorMessage error={test.error ?? save.error} />

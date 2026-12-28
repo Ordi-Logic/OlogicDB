@@ -16,7 +16,7 @@ type Id = { Params: { id: string } };
 const TIMEOUT_MS = 60_000;
 
 /** Interrompt la requête côté base quand le navigateur abandonne. */
-function abortSignal(reply: FastifyReply): AbortSignal {
+export function abortSignal(reply: FastifyReply): AbortSignal {
   const controller = new AbortController();
   reply.raw.on('close', () => {
     if (!reply.raw.writableFinished) controller.abort();

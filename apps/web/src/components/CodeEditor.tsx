@@ -43,7 +43,13 @@ export default function CodeEditor({ initial, language, tables, label, onChange,
       const selected = selection && !selection.isEmpty() ? instance.getModel()!.getValueInRange(selection) : '';
       return selected || instance.getValue();
     };
-    handle.current = { text, setValue: (v) => instance.setValue(v) };
+    // Une modification ordinaire : Ctrl+Z retrouve le texte remplacé.
+    const setValue = (v: string) => {
+      instance.pushUndoStop();
+      instance.executeEdits('replace', [{ range: instance.getModel()!.getFullModelRange(), text: v }]);
+      instance.pushUndoStop();
+    };
+    handle.current = { text, setValue };
     instance.onDidChangeModelContent(() => callbacks.current.onChange(instance.getValue()));
     instance.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => callbacks.current.onRun(text()));
 

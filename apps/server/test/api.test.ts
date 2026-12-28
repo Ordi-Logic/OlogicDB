@@ -124,7 +124,7 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect((await call('GET', `${base}/databases`, undefined, reader)).status).toBe(404);
 
       await call('PUT', base, { ...input, userIds: [readerId] }, admin);
-      expect((await call('GET', '/api/connections', undefined, reader)).body).toEqual([{ id: connectionId, name: 'Boutique', engine: 'sqlite', canQuery: true }]);
+      expect((await call('GET', '/api/connections', undefined, reader)).body).toEqual([{ id: connectionId, name: 'Boutique', engine: 'sqlite', canQuery: true, assistant: false }]);
       expect((await call('GET', `${base}/objects?db=main`, undefined, reader)).body).toEqual([{ name: 'product', kind: 'table' }]);
       const described = await call('GET', `${base}/describe?db=main&name=product`, undefined, reader);
       expect(described.body.columns.map((c: { name: string }) => c.name)).toEqual(['id', 'label']);
