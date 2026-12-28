@@ -40,6 +40,7 @@ test('application de bureau : installation, connexion SQLite, requêtes, redéma
   await page.getByLabel(/^(Password|Mot de passe)/).fill('mot-de-passe-long');
   await page.getByRole('button', { name: /^(Install|Installer)$/ }).click();
 
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
   await page.getByRole('button', { name: /^(Connections|Connexions)$/ }).click();
   await page.getByRole('button', { name: /^(New connection|Nouvelle connexion)$/ }).click();
   await page.getByLabel(/^(Name|Nom)/).fill('Boutique');
@@ -47,6 +48,7 @@ test('application de bureau : installation, connexion SQLite, requêtes, redéma
   await page.getByLabel(/^(SQLite file|Fichier SQLite)/).fill(file);
   await page.getByRole('button', { name: /^(Save|Enregistrer)$/ }).click();
 
+  await page.getByRole('button', { name: /^(Explorer|Explorateur)$/ }).click();
   const aside = page.locator('aside');
   await aside.getByRole('button', { name: 'Boutique', exact: true }).click();
   await aside.getByRole('button', { name: /(Query|Requête) main/ }).click();
