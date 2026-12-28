@@ -4,9 +4,10 @@ import { useTranslation } from 'react-i18next';
 import { QUERY_LIMITS, type ResultSet, type SavedQuery, type TableColumns } from '@ologicdb/shared/model';
 import { api } from '../api';
 import { Assistant } from './Assistant';
+import { Modal } from './Modal';
 import { ResultGrid } from './ResultGrid';
 import type { DatabaseTarget } from './Tree';
-import { ErrorMessage } from './ui';
+import { ErrorMessage, Field } from './ui';
 
 const CodeEditor = lazy(() => import('./CodeEditor'));
 
@@ -18,6 +19,8 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
   const mongo = target.engine === 'mongodb';
   const [start] = useState(initial ?? (mongo ? MONGO_TEMPLATE : ''));
   const [text, setText] = useState(start);
+  /** Nom en cours de saisie ; null : boîte fermée. (`window.prompt` n'existe pas sous Electron.) */
+  const [naming, setNaming] = useState<string | null>(null);
   const [limit, setLimit] = useState<number>(QUERY_LIMITS[1]);
   const editor = useRef<{ text: () => string; setValue: (v: string) => void } | null>(null);
   const abort = useRef<AbortController | null>(null);
@@ -87,10 +90,7 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
         {run.isPending && <button onClick={() => abort.current?.abort()}>{t('query.cancel')}</button>}
         <button
           disabled={!text.trim()}
-          onClick={() => {
-            const name = window.prompt(t('query.namePrompt'))?.trim();
-            if (name) save.mutate(name);
-          }}
+          onClick={() => setNaming('')}
         >
           {t('common.save')}
         </button>
@@ -111,6 +111,25 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
             setText(query);
           }}
         />
+      )}
+      {naming !== null && (
+        <Modal
+          title={t('common.save')}
+          onClose={() => setNaming(null)}
+          onSubmit={() => {
+            if (!naming.trim()) return;
+            save.mutate(naming.trim());
+            setNaming(null);
+          }}
+        >
+          <Field label={t('query.namePrompt')}>
+            <input value={naming} maxLength={80} required autoFocus onChange={(e) => setNaming(e.target.value)} />
+          </Field>
+          <div className="actions">
+            <button className="primary">{t('common.save')}</button>
+            <button type="button" onClick={() => setNaming(null)}>{t('common.cancel')}</button>
+          </div>
+        </Modal>
       )}
       <Suspense fallback={<p>{t('common.loading')}</p>}>
         <CodeEditor

@@ -1,0 +1,25 @@
+appId: org.ologicdb.desktop
+productName: OlogicDB
+executableName: ologicdb
+directories:
+  app: dist/app
+  output: dist/release
+  buildResources: resources
+# Les modules natifs sont déjà à leur place, précompilés.
+npmRebuild: false
+asarUnpack:
+  - "**/*.node"
+linux:
+  target: [AppImage]
+  category: Development
+  syncDesktopName: true
+  artifactName: ${productName}-${version}-${arch}.${ext}
+win:
+  target: [nsis, zip]
+  artifactName: ${productName}-${version}-windows-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+mac:
+  target: [dmg]
+  category: public.app-category.developer-tools

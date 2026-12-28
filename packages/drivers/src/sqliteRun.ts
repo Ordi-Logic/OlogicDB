@@ -56,7 +56,9 @@ export async function runSqlite(job: Job, timeoutMs: number, signal?: AbortSigna
 
   const output = await new Promise<Output>((resolve, reject) => {
     // Environnement vide : la clé maître d'OlogicDB n'a rien à faire dans ce processus.
-    const child = spawn(process.execPath, ['-e', CHILD], { env: {}, stdio: ['pipe', 'pipe', 'pipe'] });
+    // Sous Electron, l'exécutable est l'application : sans cette variable, il en ouvrirait une seconde.
+    const env: NodeJS.ProcessEnv = process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {};
+    const child = spawn(process.execPath, ['-e', CHILD], { env, stdio: ['pipe', 'pipe', 'pipe'] });
     const out: Buffer[] = [];
     let errors = '';
     let timedOut = false;

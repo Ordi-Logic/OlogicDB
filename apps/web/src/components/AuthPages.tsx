@@ -59,6 +59,8 @@ export function SetupPage() {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [store, setStore] = useState<'sqlite' | 'mongodb'>('sqlite');
+  // L'application de bureau transmet le jeton à sa propre fenêtre : inutile de le demander.
+  const [given] = useState(() => new URLSearchParams(window.location.hash.slice(1)).get('setup'));
   const setup = useMutation({
     mutationFn: (body: object) => api('/setup', 'POST', body),
     onSuccess: () => client.invalidateQueries({ queryKey: ['status'] }),
@@ -75,7 +77,11 @@ export function SetupPage() {
         })
       }
     >
-      <Field label={t('setup.token')} help={t('setup.tokenHelp')}><input name="token" required autoFocus autoComplete="off" /></Field>
+      {given ? (
+        <input type="hidden" name="token" value={given} />
+      ) : (
+        <Field label={t('setup.token')} help={t('setup.tokenHelp')}><input name="token" required autoFocus autoComplete="off" /></Field>
+      )}
       <fieldset>
         <legend>{t('setup.store')}</legend>
         {(['sqlite', 'mongodb'] as const).map((v) => (

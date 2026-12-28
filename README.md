@@ -16,9 +16,8 @@ Disponible :
 - administration : bases, tables et collections, colonnes, index, vues, comptes des bases, import CSV et JSON ;
 - journal des écritures, exportations, imports, changements de structure, requêtes saisies, connexions et changements de configuration (administrateurs) ;
 - assistant IA facultatif, qui propose une requête à partir d'une question ;
+- application de bureau (Electron), autonome ;
 - interface français / anglais, thèmes clair, sombre et système.
-
-À venir : application de bureau.
 
 **[Guide d'installation](docs/installation.md)** : Docker ou service système, HTTPS, LDAP, SSO, sauvegarde.
 
@@ -94,6 +93,29 @@ Ouvrez <http://localhost:3300> et saisissez le jeton. Le port n'est publié que 
 
 Depuis le conteneur, `localhost` désigne le conteneur lui-même : indiquez l'adresse réelle du serveur de base de données.
 
+## Application de bureau
+
+La même application, avec son serveur intégré : rien d'autre à installer. Elle n'écoute que sur la machine (`127.0.0.1:3301`, ou un port libre s'il est pris) et demande toujours un identifiant.
+
+```bash
+npm install
+npm run desktop        # lancer depuis les sources (télécharge Electron la première fois)
+npm run desktop:dist   # installateurs pour le système courant, dans apps/desktop/dist/release
+```
+
+| Système | Produit | État |
+|---|---|---|
+| Linux x64 | AppImage | construit et testé |
+| Windows x64 | installateur et archive `.zip` | archive construite sous Linux, **jamais lancée** ; l'installateur se construit sous Windows |
+| macOS | `.dmg` | à construire sur un Mac, **non essayé** |
+
+- Les paquets ne sont pas signés : Windows et macOS affichent un avertissement.
+- **Données** : dans le profil de l'utilisateur (`~/.config/OlogicDB`, `%APPDATA%\OlogicDB`, `~/Library/Application Support/OlogicDB`), sous-dossier `data`. La clé maître y est un simple fichier : protégez votre session et vos sauvegardes.
+- **SQLite** : les fichiers de votre dossier personnel peuvent être ouverts (chemin complet à saisir). Pour d'autres dossiers, définissez `OLOGICDB_SQLITE_DIRS`, qui remplace ce réglage.
+- **SSO** : l'URL de retour à déclarer est `http://127.0.0.1:3301/api/auth/oidc/callback`. Non essayé dans l'application de bureau.
+- La version de bureau ne partage pas sa configuration avec un serveur OlogicDB.
+- Le journal du serveur (avertissements et erreurs) est dans `logs/server.log`, à côté des données.
+
 ## Développement
 
 Node 22 ou plus récent.
@@ -112,6 +134,7 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 | `npm run test:e2e` | parcours dans Chromium (`npx playwright install chromium` au préalable) |
 | `npm run test:e2e:integration` | idem, avec MongoDB, LDAP et SSO (conteneurs de test démarrés) |
 | `npm run build && npm start` | version de production |
+| `npm run test:desktop` | empaquette l'application de bureau et la teste (sans écran : sous Xvfb, avec GTK 3 installé) |
 
 ## Variables d'environnement
 
@@ -132,6 +155,7 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 ```
 apps/server       API Fastify
 apps/web          interface React
+apps/desktop      application Electron
 packages/shared   types et schémas communs
 packages/drivers  un adaptateur par moteur
 ```

@@ -27,8 +27,9 @@ test('éditeur de requêtes et constructeur visuel', async ({ page }) => {
   await expect(page.getByRole('cell', { name: 'ada@example.org' })).toBeVisible();
   await expect(page.getByText('1 row(s)')).toBeVisible();
 
-  page.once('dialog', (d) => void d.accept('Courriels'));
   await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.getByLabel('Query name').fill('Courriels');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save', exact: true }).click();
   await expect(page.getByText('Saved queries (1)')).toBeVisible();
   await expect(page.getByText('History (1)')).toBeVisible();
 

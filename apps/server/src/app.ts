@@ -14,7 +14,7 @@ import { setupRoutes } from './routes/setup';
 import { userRoutes } from './routes/users';
 import { DuplicateError } from './store';
 
-export async function buildApp(ctx: AppContext, options: { logger?: boolean } = {}) {
+export async function buildApp(ctx: AppContext, options: { logger?: boolean | { level: string } } = {}) {
   const app = Fastify({ logger: options.logger ?? false, trustProxy: ctx.env.trustProxy, bodyLimit: 1024 * 1024 });
   await app.register(cookie);
   await app.register(rateLimit, { global: false });

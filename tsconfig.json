@@ -4,5 +4,5 @@
     "noEmit": true, "skipLibCheck": true, "esModuleInterop": true, "verbatimModuleSyntax": true,
     "noUncheckedIndexedAccess": true, "types": ["node"], "lib": ["ES2023"]
   },
-  "include": ["packages/*/src", "packages/*/test", "apps/server/src", "apps/server/test", "apps/web/test", "e2e", "*.ts"]
+  "include": ["packages/*/src", "packages/*/test", "apps/server/src", "apps/server/test", "apps/web/test", "apps/desktop/src", "apps/desktop/test", "apps/desktop/*.ts", "e2e", "*.ts"]
 }
