@@ -184,7 +184,7 @@ test('écrans MongoDB : bases, collections, affichages, filtre JSON et infos', a
   await expect(main.getByRole('cell', { name: 'produit 20', exact: true })).toBeVisible();
 
   // Tri sur deux colonnes, et colonnes à plat.
-  await page.getByLabel('Flatten').check();
+  await button('Flatten').click();
   await button('lieu.ville').click();
   await button('n').click({ modifiers: ['Shift'] });
   await button('n ▲2').click({ modifiers: ['Shift'] });

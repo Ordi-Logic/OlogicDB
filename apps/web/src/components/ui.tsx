@@ -1,6 +1,7 @@
 import type { KeyboardEvent, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../api';
+import { Icon, type IconName } from './Icon';
 
 export function ErrorMessage({ error }: { error: unknown }) {
   const { t } = useTranslation();
@@ -29,9 +30,11 @@ export interface TabItem<T extends string> {
   id: T;
   label: string;
   disabled?: boolean;
+  /** Affiche une icône à la place du libellé, qui reste son nom accessible et son infobulle. */
+  icon?: IconName;
 }
 
-/** Onglets : un seul est choisi ; les flèches, Début et Fin passent de l'un à l'autre. */
+/** Onglets, ou bouton divisé si les éléments ont une icône : un seul est choisi ; les flèches, Début et Fin passent de l'un à l'autre. */
 export function Tabs<T extends string>({ items, value, onChange }: { items: readonly TabItem<T>[]; value: T; onChange: (id: T) => void }) {
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')];
@@ -44,18 +47,20 @@ export function Tabs<T extends string>({ items, value, onChange }: { items: read
     next.click();
   };
   return (
-    <div className="subtabs" role="tablist" onKeyDown={move}>
+    <div className={items.every((i) => i.icon) ? 'segmented' : 'subtabs'} role="tablist" onKeyDown={move}>
       {items.map((item) => (
         <button
           key={item.id}
           type="button"
           role="tab"
           aria-selected={value === item.id}
+          aria-label={item.icon && item.label}
+          title={item.icon && item.label}
           tabIndex={value === item.id ? 0 : -1}
           disabled={item.disabled}
           onClick={() => value !== item.id && onChange(item.id)}
         >
-          {item.label}
+          {item.icon ? <Icon name={item.icon} /> : item.label}
         </button>
       ))}
     </div>

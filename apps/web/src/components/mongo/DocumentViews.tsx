@@ -1,11 +1,22 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { useReducer, useRef, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { useReducer, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { MongoSort } from '@ologicdb/shared/model';
+import { Tabs } from '../ui';
 import { describeValue, isDocument, Value, type Json } from './format';
 
 const ROW_HEIGHT = 29;
 const WIDTH = 180;
+const MIN_WIDTH = 60;
+
+export const VIEWS = ['table', 'tree', 'json'] as const;
+export type View = (typeof VIEWS)[number];
+const VIEW_ICONS = { table: 'table', tree: 'hierarchy', json: 'braces' } as const;
+
+export function ViewSwitch({ value, onChange }: { value: View; onChange: (view: View) => void }) {
+  const { t } = useTranslation();
+  return <Tabs items={VIEWS.map((v) => ({ id: v, label: t(`mongo.view.${v}`), icon: VIEW_ICONS[v] }))} value={value} onChange={onChange} />;
+}
 
 export interface ColumnPrefs {
   order: string[];
@@ -64,20 +75,36 @@ export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions
   const visible = virtual.getVirtualItems();
   const before = visible[0]?.start ?? 0;
   const after = visible.length ? virtual.getTotalSize() - visible[visible.length - 1]!.end : 0;
-  const width = (c: string) => prefs.widths[c] ?? WIDTH;
+  // Largeur suivie pendant le geste ; les préférences ne sont écrites qu'au relâchement.
+  const [resizing, setResizing] = useState<{ column: string; width: number } | null>(null);
+  const gesture = useRef<{ column: string; start: number; width: number } | null>(null);
+  const width = (c: string) => (resizing?.column === c ? resizing.width : (prefs.widths[c] ?? WIDTH));
 
   const drop = (target: string) => (e: DragEvent) => {
     const column = e.dataTransfer.getData('text/plain');
     if (columns.includes(column) && column !== target) onPrefs({ ...prefs, order: moved(columns, column, columns.indexOf(target)) });
   };
-  const resize = (column: string) => (e: PointerEvent<HTMLSpanElement>) => {
-    const handle = e.currentTarget;
-    handle.setPointerCapture(e.pointerId);
-    const start = e.clientX - width(column);
-    const move = (event: globalThis.PointerEvent) =>
-      onPrefs({ ...prefs, widths: { ...prefs.widths, [column]: Math.max(60, Math.round(event.clientX - start)) } });
-    handle.addEventListener('pointermove', move);
-    handle.addEventListener('pointerup', () => handle.removeEventListener('pointermove', move), { once: true });
+  const startResize = (column: string) => (e: PointerEvent<HTMLSpanElement>) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const current = width(column);
+    gesture.current = { column, start: e.clientX - current, width: current };
+    setResizing({ column, width: current });
+  };
+  const moveResize = (e: PointerEvent) => {
+    const g = gesture.current;
+    if (!g) return;
+    g.width = Math.max(MIN_WIDTH, Math.round(e.clientX - g.start));
+    setResizing({ column: g.column, width: g.width });
+  };
+  // Appelé aussi bien au relâchement qu'à l'annulation du geste.
+  const endResize = () => {
+    const g = gesture.current;
+    if (!g) return;
+    gesture.current = null;
+    setResizing(null);
+    onPrefs({ ...prefs, widths: { ...prefs.widths, [g.column]: g.width } });
   };
 
   return (
@@ -98,7 +125,8 @@ export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions
                   key={c}
                   className="resizable"
                   aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : undefined}
-                  draggable
+                  // Sans cela, un geste rapide sur la poignée déplace la colonne au lieu de la redimensionner.
+                  draggable={!resizing}
                   onDragStart={(e) => e.dataTransfer.setData('text/plain', c)}
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={drop(c)}
@@ -106,7 +134,13 @@ export function TableView({ rows, columns, prefs, onPrefs, sort, onSort, actions
                   <button title={onSort && t('mongo.sortHelp')} onClick={(e) => onSort?.(c, e.shiftKey)}>
                     {c} {dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : ''}{dir && sort.length > 1 ? at + 1 : ''}
                   </button>
-                  <span className="column-resizer" aria-hidden="true" onPointerDown={resize(c)} draggable={false} onDragStart={(e) => e.preventDefault()} />
+                  <span
+                    className={resizing?.column === c ? 'column-resizer active' : 'column-resizer'}
+                    aria-hidden="true"
+                    onPointerDown={startResize(c)}
+                    onPointerMove={moveResize}
+                    onLostPointerCapture={endResize}
+                  />
                 </th>
               );
             })}

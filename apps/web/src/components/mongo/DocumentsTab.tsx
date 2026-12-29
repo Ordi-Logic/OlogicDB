@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { MONGO_PAGE_SIZES, wrapperOf, type MongoField, type MongoFindResult, type MongoInfo, type MongoSort, type MongoTrash } from '@ologicdb/shared/model';
 import { api, download } from '../../api';
@@ -7,8 +7,8 @@ import { useStored } from '../../useStored';
 import { Icon } from '../Icon';
 import { DocumentEditor } from '../RowEditor';
 import { params, type ObjectTarget } from '../Tree';
-import { ErrorMessage, Tabs } from '../ui';
-import { columnsOf, flatten, JsonView, moved, NO_PREFS, TableView, TreeView, valueAt, type ColumnPrefs } from './DocumentViews';
+import { ErrorMessage } from '../ui';
+import { columnsOf, flatten, JsonView, moved, NO_PREFS, TableView, TreeView, valueAt, ViewSwitch, type ColumnPrefs, type View } from './DocumentViews';
 import { BulkDialog, type BulkTarget } from './BulkDialog';
 import type { Schema } from './DocumentForm';
 import { ExplainDialog } from './ExplainDialog';
@@ -18,7 +18,6 @@ import { ContextMenu, copyText, FieldDialog, type Change } from './FieldTools';
 import { FilterBar } from './FilterBar';
 import type { Json } from './format';
 
-const VIEWS = ['table', 'tree', 'json'] as const;
 /** `copy` : document de départ d'une duplication. */
 type Editing = { index: number | null; copy?: string } | null;
 type Menu = { x: number; y: number; index: number; path: string } | null;
@@ -54,7 +53,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
   const [sort, setSort] = useState<MongoSort[]>([]);
   const [limit, setLimit] = useStored<number>(`mongo-page-size:${userId}`, 50);
   const [offset, setOffset] = useState(0);
-  const [view, setView] = useStored<(typeof VIEWS)[number]>(`mongo-view:${userId}`, 'table');
+  const [view, setView] = useStored<View>(`mongo-view:${userId}`, 'table');
   const [prefs, setPrefs] = useStored<ColumnPrefs>(`mongo-columns:${userId}:${JSON.stringify([target.connectionId, target.database, target.name])}`, NO_PREFS);
   const [editing, setEditing] = useState<Editing>(null);
   const [importing, setImporting] = useState(false);
@@ -90,6 +89,22 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
   const docs = useMemo(() => (page?.documents ?? []).map((d) => JSON.parse(d) as Json), [page]);
   const rows = useMemo(() => (prefs.flat ? docs.map((d) => flatten(d)) : docs), [docs, prefs.flat]);
   const columns = columnsOf(rows, prefs);
+  const shown = columns.filter((c) => !prefs.hidden.includes(c)).length;
+  const columnMenu = useRef<HTMLDetailsElement>(null);
+  // Le menu des colonnes se ferme en cliquant ailleurs ou avec Échap.
+  useEffect(() => {
+    const close = (e: Event) => {
+      const menu = columnMenu.current;
+      if (!menu?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === 'Escape' : !menu.contains(e.target as Node)) menu.open = false;
+    };
+    document.addEventListener('pointerdown', close);
+    document.addEventListener('keydown', close);
+    return () => {
+      document.removeEventListener('pointerdown', close);
+      document.removeEventListener('keydown', close);
+    };
+  }, []);
 
   const exporting = useMutation({
     mutationFn: (format: 'csv' | 'json' | 'ndjson') => download(`${url}/mongo/export`, { ...object, filter: applied, sort, format }, `${target.name}.${format}`),
@@ -246,45 +261,44 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
         <button onClick={() => setExplaining(true)}>{t('mongo.explain')}</button>
         {editable && <button onClick={() => setBulk({ remove: false, selection: { filter: applied } })}>{t('mongo.bulkEdit')}</button>}
         {editable && <button className="danger" onClick={() => setBulk({ remove: true, selection: { filter: applied } })}>{t('mongo.deleteByFilter')}</button>}
-        <span className="spacer" />
-        <span>{count.data ? t('data.total', { count: count.data.count }) : count.error ? t('mongo.unknownTotal') : t('common.loading')}</span>
-        <select aria-label={t('data.pageSize')} value={limit} onChange={(e) => { setLimit(Number(e.target.value)); restart(); }}>
-          {MONGO_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <button aria-label={t('data.previous')} disabled={offset === 0} onClick={() => go(Math.max(0, offset - limit))}>‹</button>
-        <span>{docs.length ? `${offset + 1}–${offset + docs.length}` : '0'}</span>
-        <button aria-label={t('data.next')} disabled={!page?.hasMore || query.isPlaceholderData} onClick={() => go(offset + limit)}>›</button>
       </div>
 
-      <div className="actions">
-        <Tabs items={VIEWS.map((v) => ({ id: v, label: t(`mongo.view.${v}`) }))} value={view} onChange={setView} />
+      <div className="actions view-bar">
         {view === 'table' && (
           <>
-            <label className="check">
-              <input type="checkbox" checked={prefs.flat} onChange={(e) => setPrefs({ ...prefs, flat: e.target.checked })} /> {t('mongo.flat')}
-            </label>
-            <details className="column-menu">
-              <summary>{t('mongo.columns')}</summary>
-              <ul>
-                {columns.map((c, i) => (
-                  <li key={c}>
-                    <label className="check">
-                      <input
-                        type="checkbox"
-                        checked={!prefs.hidden.includes(c)}
-                        onChange={(e) => setPrefs({ ...prefs, hidden: e.target.checked ? prefs.hidden.filter((h) => h !== c) : [...prefs.hidden, c] })}
-                      />
-                      {c}
-                    </label>
-                    <button aria-label={`${t('mongo.moveUp')} ${c}`} disabled={i === 0} onClick={() => setPrefs({ ...prefs, order: moved(columns, c, i - 1) })}>↑</button>
-                    <button aria-label={`${t('mongo.moveDown')} ${c}`} disabled={i === columns.length - 1} onClick={() => setPrefs({ ...prefs, order: moved(columns, c, i + 1) })}>↓</button>
-                  </li>
-                ))}
-              </ul>
-              <button onClick={() => setPrefs({ ...NO_PREFS, flat: prefs.flat })}>{t('mongo.resetColumns')}</button>
+            <button className="toggle-button" aria-pressed={prefs.flat} onClick={() => setPrefs({ ...prefs, flat: !prefs.flat })}>
+              <Icon name="flatten" /> {t('mongo.flat')}
+            </button>
+            <details className="column-menu" ref={columnMenu}>
+              <summary>
+                <Icon name="columns" /> {t('mongo.columns')}
+                {shown < columns.length && <span className="badge">{shown}/{columns.length}</span>}
+                <Icon name="chevronDown" />
+              </summary>
+              <div className="column-panel">
+                <ul>
+                  {columns.map((c, i) => (
+                    <li key={c}>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={!prefs.hidden.includes(c)}
+                          onChange={(e) => setPrefs({ ...prefs, hidden: e.target.checked ? prefs.hidden.filter((h) => h !== c) : [...prefs.hidden, c] })}
+                        />
+                        <span title={c}>{c}</span>
+                      </label>
+                      <button aria-label={`${t('mongo.moveUp')} ${c}`} title={t('mongo.moveUp')} disabled={i === 0} onClick={() => setPrefs({ ...prefs, order: moved(columns, c, i - 1) })}>↑</button>
+                      <button aria-label={`${t('mongo.moveDown')} ${c}`} title={t('mongo.moveDown')} disabled={i === columns.length - 1} onClick={() => setPrefs({ ...prefs, order: moved(columns, c, i + 1) })}>↓</button>
+                    </li>
+                  ))}
+                </ul>
+                <button onClick={() => setPrefs({ ...NO_PREFS, flat: prefs.flat })}>{t('mongo.resetColumns')}</button>
+              </div>
             </details>
           </>
         )}
+        <span className="spacer" />
+        <ViewSwitch value={view} onChange={setView} />
       </div>
 
       {chosen.length > 0 && (
@@ -305,21 +319,36 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
       {query.isPending && <p>{t('common.loading')}</p>}
       {editable && page?.keys.some((k) => !k) && <p className="muted">{t('mongo.notEditable')}</p>}
 
-      {page && view === 'table' && (
-        <TableView
-          rows={rows}
-          columns={columns}
-          prefs={prefs}
-          onPrefs={setPrefs}
-          sort={sort}
-          onSort={toggleSort}
-          actions={actions && ((i) => <>{select?.(i)}{actions(i)}</>)}
-          onEdit={edit}
-          onField={openMenu}
-        />
-      )}
-      {page && view === 'tree' && <TreeView key={`${offset} ${applied}`} docs={docs} actions={actions} select={select} onField={openMenu} />}
-      {page && view === 'json' && <JsonView texts={page.documents} actions={actions} select={select} />}
+      <div className="data-view">
+        {page && view === 'table' && (
+          <TableView
+            rows={rows}
+            columns={columns}
+            prefs={prefs}
+            onPrefs={setPrefs}
+            sort={sort}
+            onSort={toggleSort}
+            actions={actions && ((i) => <>{select?.(i)}{actions(i)}</>)}
+            onEdit={edit}
+            onField={openMenu}
+          />
+        )}
+        {page && view === 'tree' && <TreeView key={`${offset} ${applied}`} docs={docs} actions={actions} select={select} onField={openMenu} />}
+        {page && view === 'json' && <JsonView texts={page.documents} actions={actions} select={select} />}
+        <div className="actions pager">
+          <span>{count.data ? t('data.total', { count: count.data.count }) : count.error ? t('mongo.unknownTotal') : t('common.loading')}</span>
+          <span className="spacer" />
+          <label className="check">
+            {t('data.pageSize')}
+            <select value={limit} onChange={(e) => { setLimit(Number(e.target.value)); restart(); }}>
+              {MONGO_PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button aria-label={t('data.previous')} title={t('data.previous')} disabled={offset === 0} onClick={() => go(Math.max(0, offset - limit))}><Icon name="chevronLeft" /></button>
+          <span>{docs.length ? `${offset + 1}–${offset + docs.length}` : '0'}</span>
+          <button aria-label={t('data.next')} title={t('data.next')} disabled={!page?.hasMore || query.isPlaceholderData} onClick={() => go(offset + limit)}><Icon name="chevronRight" /></button>
+        </div>
+      </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} title={menu.path} items={menuItems(menu)} onClose={() => setMenu(null)} />}
       {fielding && (

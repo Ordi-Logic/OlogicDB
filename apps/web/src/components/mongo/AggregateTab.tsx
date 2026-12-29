@@ -6,13 +6,12 @@ import { api } from '../../api';
 import { useStored } from '../../useStored';
 import { params, type ObjectTarget } from '../Tree';
 import { ErrorMessage, Tabs } from '../ui';
-import { columnsOf, JsonView, NO_PREFS, TableView, TreeView, type ColumnPrefs } from './DocumentViews';
+import { columnsOf, JsonView, NO_PREFS, TableView, TreeView, ViewSwitch, type ColumnPrefs, type View } from './DocumentViews';
 import type { Json } from './format';
 import { PipelineBuilder, toPipeline, toStages, type Stage } from './PipelineBuilder';
 import { SavedList, type Entry } from './SavedList';
 
 const CodeEditor = lazy(() => import('../CodeEditor'));
-const VIEWS = ['table', 'tree', 'json'] as const;
 const STAGES = ['$match', '$group', '$sort', '$limit', '$skip', '$project', '$lookup', '$unwind', '$addFields', '$count', '$facet', '$out', '$merge',
   '$sum', '$avg', '$min', '$max', '$first', '$last', '$push', '$addToSet', '$gt', '$gte', '$lt', '$lte', '$in', '$eq', '$ne', '$and', '$or'];
 
@@ -24,7 +23,7 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
   const client = useQueryClient();
   const [text, setText] = useState('[\n  { "$match": {} }\n]');
   const [limit, setLimit] = useState(1000);
-  const [view, setView] = useStored<(typeof VIEWS)[number]>(`mongo-aggregate-view:${userId}`, 'table');
+  const [view, setView] = useStored<View>(`mongo-aggregate-view:${userId}`, 'table');
   const [prefs, setPrefs] = useState<ColumnPrefs>(NO_PREFS);
   const [name, setName] = useState('');
   const editor = useRef<{ text: () => string; setValue: (v: string) => void } | null>(null);
@@ -155,10 +154,10 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
       {result && (
         <>
           <div className="actions">
-            <Tabs items={VIEWS.map((v) => ({ id: v, label: t(`mongo.view.${v}`) }))} value={view} onChange={setView} />
             <span className="spacer" />
             <span>{preview.data ? t('mongo.previewed', { count: docs.length }) : t('mongo.results', { count: docs.length, ms: result.durationMs })}</span>
             {result.truncated && <span className="error">{t('query.truncated')}</span>}
+            <ViewSwitch value={view} onChange={setView} />
           </div>
           {view === 'table' && <TableView rows={docs} columns={columns} prefs={prefs} onPrefs={setPrefs} sort={[]} />}
           {view === 'tree' && <TreeView docs={docs} />}
