@@ -117,14 +117,6 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
         <button onClick={() => void client.invalidateQueries({ queryKey: scope })}>{t('common.refresh')}</button>
         <button onClick={() => exporting.mutate('csv')} disabled={exporting.isPending}>{t('data.exportCsv')}</button>
         <button onClick={() => exporting.mutate('json')} disabled={exporting.isPending}>{t('data.exportJson')}</button>
-        <span className="spacer" />
-        {count.data ? <span>{t('data.total', { count: count.data.count })}</span> : <button onClick={() => count.mutate()}>{t('data.count')}</button>}
-        <select aria-label={t('data.pageSize')} value={limit} onChange={(e) => { setLimit(Number(e.target.value)); restart(); }}>
-          {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <button aria-label={t('data.previous')} disabled={offset === 0} onClick={() => { setOffset(Math.max(0, offset - limit)); scroller.current?.scrollTo({ top: 0 }); }}>‹</button>
-        <span>{rows.length ? `${offset + 1}–${offset + rows.length}` : '0'}</span>
-        <button aria-label={t('data.next')} disabled={!page?.hasMore} onClick={() => { setOffset(offset + limit); scroller.current?.scrollTo({ top: 0 }); }}>›</button>
       </div>
 
       <ErrorMessage error={query.error ?? count.error ?? exporting.error ?? (editing ? null : write.error)} />
@@ -132,55 +124,71 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
       {editable && page && rows.length > 0 && page.rowKeys.every((k) => !k) && <p className="muted">{t('data.noKey')}</p>}
       {query.isPending && <p>{t('common.loading')}</p>}
 
-      {page && (
-        <div className="grid" ref={scroller}>
-          <table>
-            <colgroup>
-              {editable && <col className="row-actions" />}
-              {page.columns.map((c) => <col key={c.name} />)}
-            </colgroup>
-            <thead>
-              <tr>
-                {editable && <th />}
-                {page.columns.map((c) => {
-                  const dir = sort.find((s) => s.column === c.name)?.dir;
-                  return (
-                    <th key={c.name} aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : undefined}>
-                      <button title={c.type} onClick={() => toggleSort(c.name)}>
-                        {c.name} {dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : ''}
-                      </button>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {before > 0 && <tr style={{ height: before }} />}
-              {visible.map(({ index }) => (
-                <tr key={index} style={{ height: ROW_HEIGHT }} onDoubleClick={() => rowEditable(index) && openEditor(index)}>
-                  {editable && (
-                    <td>
-                      {rowEditable(index) && (
-                        <>
-                          <button aria-label={`${t('common.edit')} ${offset + index + 1}`} title={t('common.edit')} onClick={() => openEditor(index)}><Icon name="edit" /></button>
-                          <button className="danger" aria-label={`${t('common.delete')} ${offset + index + 1}`} title={t('common.delete')} onClick={() => remove(page.rowKeys[index]!)}><Icon name="trash" /></button>
-                        </>
-                      )}
-                    </td>
-                  )}
-                  {rows[index]!.map((cell, j) => (
-                    <td key={j} title={cellText(cell).slice(0, 500)}>
-                      <CellValue cell={cell} />
-                    </td>
-                  ))}
+      <div className="data-view">
+        {page && (
+          <div className="grid" ref={scroller}>
+            <table>
+              <colgroup>
+                {editable && <col className="row-actions" />}
+                {page.columns.map((c) => <col key={c.name} />)}
+              </colgroup>
+              <thead>
+                <tr>
+                  {editable && <th />}
+                  {page.columns.map((c) => {
+                    const dir = sort.find((s) => s.column === c.name)?.dir;
+                    return (
+                      <th key={c.name} aria-sort={dir === 'asc' ? 'ascending' : dir === 'desc' ? 'descending' : undefined}>
+                        <button title={c.type} onClick={() => toggleSort(c.name)}>
+                          {c.name} {dir === 'asc' ? '▲' : dir === 'desc' ? '▼' : ''}
+                        </button>
+                      </th>
+                    );
+                  })}
                 </tr>
-              ))}
-              {after > 0 && <tr style={{ height: after }} />}
-            </tbody>
-          </table>
-          {!rows.length && <p className="muted">{t('common.empty')}</p>}
+              </thead>
+              <tbody>
+                {before > 0 && <tr style={{ height: before }} />}
+                {visible.map(({ index }) => (
+                  <tr key={index} style={{ height: ROW_HEIGHT }} onDoubleClick={() => rowEditable(index) && openEditor(index)}>
+                    {editable && (
+                      <td>
+                        {rowEditable(index) && (
+                          <>
+                            <button aria-label={`${t('common.edit')} ${offset + index + 1}`} title={t('common.edit')} onClick={() => openEditor(index)}><Icon name="edit" /></button>
+                            <button className="danger" aria-label={`${t('common.delete')} ${offset + index + 1}`} title={t('common.delete')} onClick={() => remove(page.rowKeys[index]!)}><Icon name="trash" /></button>
+                          </>
+                        )}
+                      </td>
+                    )}
+                    {rows[index]!.map((cell, j) => (
+                      <td key={j} title={cellText(cell).slice(0, 500)}>
+                        <CellValue cell={cell} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+                {after > 0 && <tr style={{ height: after }} />}
+              </tbody>
+            </table>
+            {!rows.length && <p className="muted">{t('common.empty')}</p>}
+          </div>
+        )}
+
+        <div className="actions pager">
+          {count.data ? <span>{t('data.total', { count: count.data.count })}</span> : <button onClick={() => count.mutate()} disabled={count.isPending}>{t('data.count')}</button>}
+          <span className="spacer" />
+          <label className="check">
+            {t('data.pageSize')}
+            <select value={limit} onChange={(e) => { setLimit(Number(e.target.value)); restart(); }}>
+              {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+            </select>
+          </label>
+          <button aria-label={t('data.previous')} title={t('data.previous')} disabled={offset === 0} onClick={() => { setOffset(Math.max(0, offset - limit)); scroller.current?.scrollTo({ top: 0 }); }}><Icon name="chevronLeft" /></button>
+          <span>{rows.length ? `${offset + 1}–${offset + rows.length}` : '0'}</span>
+          <button aria-label={t('data.next')} title={t('data.next')} disabled={!page?.hasMore} onClick={() => { setOffset(offset + limit); scroller.current?.scrollTo({ top: 0 }); }}><Icon name="chevronRight" /></button>
         </div>
-      )}
+      </div>
 
       {importing && (
         <ImportDialog
