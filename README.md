@@ -206,6 +206,8 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 
 ## Variables d'environnement
 
+Elles peuvent aussi être écrites dans un fichier `.env` à la racine du dépôt ; une variable déjà définie dans l'environnement l'emporte.
+
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `HOST`, `PORT` | `127.0.0.1`, `3300` | adresse d'écoute |
