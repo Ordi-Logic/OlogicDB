@@ -17,6 +17,7 @@ export interface MenuItem {
   label: string;
   run: () => void;
   danger?: boolean;
+  disabled?: boolean;
 }
 
 export function ContextMenu({ x, y, title, items, onClose }: { x: number; y: number; title: string; items: MenuItem[]; onClose: () => void }) {
@@ -40,6 +41,7 @@ export function ContextMenu({ x, y, title, items, onClose }: { x: number; y: num
           key={item.label}
           ref={i === 0 ? first : undefined}
           role="menuitem"
+          disabled={item.disabled}
           className={item.danger ? 'danger' : undefined}
           onClick={() => {
             onClose();
