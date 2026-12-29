@@ -1,5 +1,11 @@
-import { loadEnv } from './env';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { loadEnv, ROOT } from './env';
 import { startServer } from './start';
+
+// Les variables déjà définies dans l'environnement l'emportent sur celles du fichier.
+const envFile = path.join(ROOT, '.env');
+if (existsSync(envFile)) process.loadEnvFile(envFile);
 
 const { app, setupToken } = await startServer(loadEnv(), {
   host: process.env.HOST ?? '127.0.0.1',
