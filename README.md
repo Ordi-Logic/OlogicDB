@@ -1,6 +1,6 @@
 # OlogicDB
 
-Gestion de bases de données PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, SQLite et MongoDB, depuis un navigateur.
+Gestion de bases de données PostgreSQL, MySQL, MariaDB, Microsoft SQL Server, Oracle, SQLite et MongoDB, depuis un navigateur.
 
 ## État actuel
 
@@ -41,7 +41,8 @@ Une requête s'exécute avec **tous les droits du compte de base** de la connexi
 - **Lecteurs** : renseignez le « compte en lecture seule » de la connexion pour qu'ils puissent saisir des requêtes. OlogicDB n'analyse pas le SQL : c'est la base qui refuse les écritures, vérifiez donc les droits de ce compte. Pour SQLite, le fichier est ouvert en lecture seule, sans compte à créer.
 - **SQLite** : `ATTACH`, `DETACH`, `VACUUM` et les transactions sont refusés.
 - **MongoDB** : JSON uniquement, par exemple `{"collection": "clients", "find": {"ville": "Lyon"}, "sort": {"nom": 1}}`, `{"collection": "…", "aggregate": […]}` ou `{"command": {…}}`.
-- **PostgreSQL et MSSQL** acceptent plusieurs instructions à la fois ; MySQL, MariaDB et SQLite une seule.
+- **PostgreSQL et MSSQL** acceptent plusieurs instructions à la fois ; MySQL, MariaDB, Oracle et SQLite une seule (sous Oracle, un bloc PL/SQL en est une).
+- **Oracle** : dans l'éditeur, les dates sont données à la milliseconde, et celles qui portent un fuseau sont converties en temps universel ; convertissez avec `to_char` si la valeur exacte compte.
 - Une requête est interrompue au bout de 60 secondes. Le résultat est limité à 100, 1 000 ou 10 000 lignes.
 - **MSSQL** : dans l'éditeur, les grands décimaux perdent en précision et les dates sont arrondies à la milliseconde ; convertissez en `nvarchar` si la valeur exacte compte.
 
@@ -55,7 +56,7 @@ L'onglet **Structure** d'une table porte les actions sur ses colonnes et ses ind
 
 Chaque opération affiche les instructions exactes avant de les exécuter (mots de passe masqués). Supprimer ou vider demande de retaper le nom, et le journal garde les instructions. Une base supprimée ne se récupère que par une sauvegarde.
 
-| | PostgreSQL, MySQL, MariaDB, MSSQL | SQLite | MongoDB |
+| | PostgreSQL, MySQL, MariaDB, MSSQL, Oracle | SQLite | MongoDB |
 |---|---|---|---|
 | Tables ou collections, index, vues | oui | oui | oui |
 | Ajouter, renommer, supprimer une colonne | oui | oui | sans objet |
@@ -68,6 +69,15 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **MySQL 8 sans TLS** : la première authentification d'un compte `caching_sha2_password` est refusée par le pilote. Activez TLS sur la connexion, notamment pour un compte en lecture seule fraîchement créé.
 - **Droits** : les niveaux « lecture », « lecture et écriture » et « tous les droits » portent sur la base affichée. Sous PostgreSQL ils couvrent les schémas existants et les tables que créera ensuite le compte de la connexion.
 - Les clés étrangères et les schémas se gèrent dans l'éditeur de requêtes.
+
+## Oracle
+
+- **Versions** : 19c et plus, sans client Oracle à installer (mode « Thin » du pilote). Testé seulement sur Oracle Database Free 23.26.
+- **Connexion** : hôte, port (1521) et **nom de service**. La connexion `SYSDBA` n'est pas prise en charge. TLS : le certificat du serveur doit être reconnu ; décocher « Vérifier le certificat » n'ignore que le nom.
+- **Une « base » est un schéma** : l'explorateur montre les schémas non fournis par Oracle. Créer une base crée un compte sans mot de passe (il ne peut pas se connecter) avec `unlimited tablespace` ; la supprimer fait `drop user … cascade`.
+- **Noms** : un nom de schéma ou de compte saisi en minuscules est mis en majuscules ; les tables et colonnes gardent la casse saisie, à citer ensuite entre guillemets dans les requêtes. Un compte en casse mixte se saisit entre guillemets à la connexion.
+- **Droits** (lecture, écriture, tous) : accordés objet par objet sur ce qui existe. **Les tables créées ensuite ne sont pas couvertes** : accordez à nouveau le niveau voulu.
+- **Droits du compte de la connexion** : un compte ordinaire consulte et modifie ses propres objets. Les tailles, l'état du serveur et les requêtes en cours demandent la lecture des vues `DBA_*` et `V$*` (`select any dictionary`), leur interruption `alter system`, et la création de schémas et de comptes un rôle d'administration. Sans le droit, la valeur s'affiche « — ».
 
 ## Bases SQL
 
@@ -85,8 +95,9 @@ Sur la page d'une base. La sauvegarde en fichier est ouverte à tous ceux qui on
 | MySQL, MariaDB | SQL (`.sql`), routines et déclencheurs compris, **pas les événements** | dans une base existante ; arrêt à la première erreur sans retour arrière |
 | SQLite | copie de la base (`.db`) | le fichier de la connexion est entièrement remplacé |
 | SQL Server | `.bak` **sur le disque du serveur SQL**, jamais téléchargé ; administrateurs seulement | crée la base si besoin ; « remplacer » ferme ses sessions |
+| Oracle | Data Pump (`.dmp`) d'un schéma, **dans un `DIRECTORY` du serveur** (`DATA_PUMP_DIR:fichier.dmp`) ; administrateurs seulement | crée le schéma si besoin, y compris sous un autre nom ; « remplacer » supprime d'abord ses objets, le compte reste ; une erreur peut laisser une restauration partielle |
 
-- **Outils** : l'image Docker contient les clients PostgreSQL 14 à 18 et le client MariaDB (aussi utilisé pour MySQL). Ailleurs, installez-les sur le serveur OlogicDB (PATH, ou dossier `OLOGICDB_SQL_TOOLS`), sans quoi les boutons sont absents. Pour PostgreSQL, prenez la **même version majeure que le serveur** : un `pg_restore` 17 ou plus récent échoue sur un serveur 16 ou plus ancien. SQLite et SQL Server n'ont besoin d'aucun outil.
+- **Outils** : l'image Docker contient les clients PostgreSQL 14 à 18 et le client MariaDB (aussi utilisé pour MySQL). Ailleurs, installez-les sur le serveur OlogicDB (PATH, ou dossier `OLOGICDB_SQL_TOOLS`), sans quoi les boutons sont absents. Pour PostgreSQL, prenez la **même version majeure que le serveur** : un `pg_restore` 17 ou plus récent échoue sur un serveur 16 ou plus ancien. SQLite, SQL Server et Oracle n'ont besoin d'aucun outil. **Oracle** : le compte de la connexion doit avoir `read, write` sur le `DIRECTORY`, pouvoir créer une table (suivi de Data Pump), et `datapump_exp_full_database` / `datapump_imp_full_database` pour un autre schéma que le sien.
 - Un fichier restauré contient des instructions exécutées avec les droits du compte de la connexion : ne restaurez que des sauvegardes dont vous connaissez l'origine.
 - Une restauration est interrompue au bout de 30 minutes.
 
@@ -185,7 +196,7 @@ npm run dev          # API sur :3300, interface sur http://localhost:5173
 |---|---|
 | `npm run typecheck`, `npm run lint` | contrôles statiques |
 | `npm test` | tests sans serveur externe (SQLite) |
-| `npm run test:db:up` puis `npm run test:integration` | les six moteurs (MongoDB seul et en jeu de répliques), OpenLDAP et Dex, dans des conteneurs jetables (prévoir 3 Go de mémoire libre) |
+| `npm run test:db:up` puis `npm run test:integration` | les sept moteurs (MongoDB seul et en jeu de répliques), OpenLDAP et Dex, dans des conteneurs jetables (prévoir 5 Go de mémoire libre et l'image Oracle Free, environ 5 Go) |
 | `OLOGICDB_MONGO_TOOLS=/dossier` devant ces tests | où trouver `mongodump` et `mongorestore` s'ils ne sont pas dans le PATH ; sans eux, les tests de sauvegarde sont sautés |
 | `npm run test:db:down` | supprime ces conteneurs |
 | `npm run test:e2e` | parcours dans Chromium (`npx playwright install chromium` au préalable) |

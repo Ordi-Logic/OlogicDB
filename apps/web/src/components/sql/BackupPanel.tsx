@@ -24,7 +24,7 @@ export function BackupPanel({ target, isAdmin }: { target: DatabaseTarget; isAdm
         // Un lien : le navigateur écrit le fichier sur le disque au fil de l'eau.
         <a className="button" download href={`/api${url}/backup?${new URLSearchParams({ db: target.database })}`}>{t('backup.download')}</a>
       ) : (
-        <button onClick={() => setDialog('backup')}>{t('backup.server')}</button>
+        <button onClick={() => setDialog('backup')}>{t(target.engine === 'oracle' ? 'backup.serverOracle' : 'backup.server')}</button>
       )}
       {isAdmin && <button onClick={() => setDialog('restore')}>{t('backup.restore')}</button>}
       {dialog && <BackupDialog target={target} kind={dialog} server={mode === 'server'} onClose={() => setDialog(null)} />}
@@ -33,7 +33,7 @@ export function BackupPanel({ target, isAdmin }: { target: DatabaseTarget; isAdm
 }
 
 const help: Partial<Record<Engine, string>> = {
-  postgres: 'backup.help.postgres', mysql: 'backup.help.mysql', mariadb: 'backup.help.mysql', sqlite: 'backup.help.sqlite', mssql: 'backup.help.mssql',
+  postgres: 'backup.help.postgres', mysql: 'backup.help.mysql', mariadb: 'backup.help.mysql', sqlite: 'backup.help.sqlite', mssql: 'backup.help.mssql', oracle: 'backup.help.oracle',
 };
 
 function BackupDialog({ target, kind, server, onClose }: { target: DatabaseTarget; kind: 'backup' | 'restore'; server: boolean; onClose: () => void }) {
@@ -67,14 +67,14 @@ function BackupDialog({ target, kind, server, onClose }: { target: DatabaseTarge
     set(value);
   };
   return (
-    <Modal title={t(restoring ? 'backup.restore' : 'backup.server')} onClose={onClose} onSubmit={() => ready && !run.isSuccess && run.mutate()}>
+    <Modal title={t(restoring ? 'backup.restore' : target.engine === 'oracle' ? 'backup.serverOracle' : 'backup.server')} onClose={onClose} onSubmit={() => ready && !run.isSuccess && run.mutate()}>
       {run.isSuccess ? (
         <p role="status">{t(restoring ? 'backup.restored' : 'backup.saved')}</p>
       ) : (
         <>
           {server ? (
-            <Field label={t('backup.path')}>
-              <input required value={path} placeholder="/var/opt/mssql/data/base.bak" onChange={(e) => change(setPath)(e.target.value)} />
+            <Field label={t(target.engine === 'oracle' ? 'backup.directoryPath' : 'backup.path')}>
+              <input required value={path} placeholder={target.engine === 'oracle' ? 'DATA_PUMP_DIR:base.dmp' : '/var/opt/mssql/data/base.bak'} onChange={(e) => change(setPath)(e.target.value)} />
             </Field>
           ) : (
             <Field label={t('backup.file')}>

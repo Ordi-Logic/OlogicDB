@@ -6,7 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { sqlToolsVersion, type ToolEngine } from '@ologicdb/drivers';
-import { serverBackupSchema, serverRestoreSchema, sqlRestoreSchema, type BackupSupport, type Engine } from '@ologicdb/shared';
+import { MSSQL_BACKUP_FILE, ORACLE_BACKUP_FILE, serverBackupSchema, serverRestoreSchema, sqlRestoreSchema, type BackupSupport, type Engine } from '@ologicdb/shared';
 import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
@@ -24,6 +24,8 @@ const SYSTEM: Partial<Record<Engine, string[]>> = {
   mysql: ['mysql', 'information_schema', 'performance_schema', 'sys'],
   mariadb: ['mysql', 'information_schema', 'performance_schema', 'sys'],
   mssql: ['master', 'model', 'msdb', 'tempdb'],
+  // Les autres schémas d'Oracle sont refusés par le pilote, qui les lit au catalogue.
+  oracle: ['sys', 'system'],
 };
 
 function assertOwn(engine: Engine, database: string) {
@@ -49,7 +51,7 @@ export function sqlBackupRoutes(app: FastifyInstance, ctx: AppContext, { authori
 
   async function support(engine: Engine): Promise<BackupSupport> {
     if (engine === 'sqlite') return { mode: 'file' };
-    if (engine === 'mssql') return { mode: 'server' };
+    if (engine === 'mssql' || engine === 'oracle') return { mode: 'server' };
     if (engine === 'mongodb' || !(await version(engine))) return { mode: null };
     return { mode: 'file' };
   }
@@ -108,9 +110,11 @@ export function sqlBackupRoutes(app: FastifyInstance, ctx: AppContext, { authori
   });
 
   /** SQL Server : le fichier reste sur son disque. */
-  async function server(req: FastifyRequest<Id>, database: string) {
+  async function server(req: FastifyRequest<Id>, database: string, file: string) {
     const found = await access(req, 'admin');
     assertOwn(found.connection.engine, database);
+    const expected = found.connection.engine === 'oracle' ? ORACLE_BACKUP_FILE : MSSQL_BACKUP_FILE;
+    if (!expected.test(file)) throw new HttpError(400, 'invalid_input', 'path');
     const { serverBackup } = found.adapter;
     if (!serverBackup) throw new HttpError(400, 'unsupported_operation');
     return { ...found, serverBackup };
@@ -118,7 +122,7 @@ export function sqlBackupRoutes(app: FastifyInstance, ctx: AppContext, { authori
 
   app.post<Id>(`${BASE}/server-backup`, async (req) => {
     const { db, path: file } = serverBackupSchema.parse(req.body);
-    const { user, connection, serverBackup } = await server(req, db);
+    const { user, connection, serverBackup } = await server(req, db, file);
     await audit(ctx, user.username, 'export', db, `backup to ${file}`, connection.name);
     await remote(() => serverBackup.backup(db, file));
     return { ok: true };
@@ -126,7 +130,7 @@ export function sqlBackupRoutes(app: FastifyInstance, ctx: AppContext, { authori
 
   app.post<Id>(`${BASE}/server-restore`, async (req) => {
     const { db, path: file, replace, confirm } = serverRestoreSchema.parse(req.body);
-    const { user, connection, serverBackup } = await server(req, db);
+    const { user, connection, serverBackup } = await server(req, db, file);
     if (replace && confirm !== db) throw new HttpError(400, 'confirmation_required');
     await audit(ctx, user.username, 'import', db, `restore from ${file}${replace ? ', replace' : ''}`, connection.name);
     await remote(() => serverBackup.restore(db, file, { replace }));

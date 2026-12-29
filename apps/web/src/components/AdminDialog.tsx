@@ -33,6 +33,7 @@ const TYPES: Record<Engine, string[]> = {
   mysql: ['int', 'bigint', 'decimal(12,2)', 'varchar(255)', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'json', 'blob'],
   mariadb: ['int', 'bigint', 'decimal(12,2)', 'varchar(255)', 'text', 'boolean', 'date', 'datetime', 'timestamp', 'json', 'blob'],
   mssql: ['int', 'bigint', 'decimal(12,2)', 'nvarchar(255)', 'nvarchar(max)', 'bit', 'date', 'datetime2', 'uniqueidentifier', 'varbinary(max)'],
+  oracle: ['integer', 'number(12,2)', 'varchar2(255 char)', 'nvarchar2(255)', 'clob', 'date', 'timestamp', 'timestamp with time zone', 'raw(16)', 'blob'],
   sqlite: ['integer', 'real', 'text', 'blob', 'numeric'],
   mongodb: [],
 };

@@ -9,6 +9,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Engine } from '@ologicdb/shared';
 import { createAdapter, DataError, type ConnectionConfig, type ObjectRef, type RawPage } from '../src';
+import { ORACLE, oracleSchema, quoted } from './oracle';
 
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'Test_pass_123';
@@ -82,6 +83,20 @@ const targets: Target[] = [
     },
     types: { dec: 'decimal(30,10)', when: 'datetime2(7)', bin: 'varbinary(20)', bool: 'bit', text: 'nvarchar(max)' },
     sample: { when: '2026-03-01 12:30:45.1234567', bin: '0x00ff10' },
+  },
+  {
+    engine: 'oracle',
+    config: ORACLE,
+    ref: { database: 'DATATEST' },
+    sql: (statements) =>
+      oracleSchema(
+        ['DATATEST'],
+        statements
+          .filter((s) => !s.startsWith('drop table'))
+          .map((s) => quoted(s.replace('bigint', 'number(19)'), ['item', 'pair', 'nokey', 'id', 'label', 'amount', 'big', 'flag', 'at', 'note', 'data', 'qty', 'a', 'b', 'v'])),
+      ),
+    types: { dec: 'decimal(30,10)', when: 'timestamp(6)', bin: 'raw(20)', bool: 'number(1)', text: 'clob' },
+    sample: { when: '2026-03-01 12:30:45.123456', bin: "hextoraw('00ff10')" },
   },
 ];
 

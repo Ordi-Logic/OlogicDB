@@ -18,7 +18,7 @@ interface Props {
 
 const SECTIONS = ['databases', 'info', 'sessions', 'accounts'] as const;
 /** Base depuis laquelle créer une autre base. */
-const MAINTENANCE: Partial<Record<DatabaseTarget['engine'], string>> = { postgres: 'postgres', mssql: 'master' };
+const MAINTENANCE: Partial<Record<DatabaseTarget['engine'], string>> = { postgres: 'postgres', mssql: 'master', oracle: 'SYSTEM' };
 
 export function ServerPage({ target, isAdmin, onOpen, onChanged }: Props) {
   const { t } = useTranslation();

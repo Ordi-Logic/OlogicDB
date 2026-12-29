@@ -96,6 +96,24 @@ Créez ensuite un second administrateur local : OlogicDB n'a pas de procédure d
 
 Ajoutez vos connexions dans **Connexions**, et attribuez-les aux utilisateurs. Donnez à chaque connexion un compte de base aux droits limités à ce qui est nécessaire.
 
+### Connexions Oracle
+
+Saisissez le **nom de service** (par exemple `FREEPDB1`). Aucun client Oracle n'est à installer. Pour administrer le serveur et sauvegarder d'autres schémas que celui du compte, créez un compte dédié plutôt que d'utiliser `SYSTEM` :
+
+```sql
+create user ologicdb identified by "…";
+grant create session, select any dictionary, alter system to ologicdb;
+grant read, write on directory data_pump_dir to ologicdb;
+grant create table, unlimited tablespace to ologicdb;  -- table de suivi de Data Pump
+grant datapump_exp_full_database, datapump_imp_full_database to ologicdb;
+-- Pour créer des schémas, des comptes et gérer leurs objets :
+grant dba to ologicdb;
+```
+
+Une sauvegarde ou une restauration Oracle peut durer plusieurs minutes, même pour un petit schéma : derrière un proxy, portez son délai d'attente (`proxy_read_timeout` sous nginx) au-delà, sans quoi le navigateur affiche une erreur alors que l'opération continue sur le serveur.
+
+Le rôle `dba` est très étendu : ne l'accordez que si OlogicDB doit administrer la base. Les fichiers de sauvegarde restent sur le serveur Oracle, dans le dossier désigné par le `DIRECTORY`.
+
 ## Accès réseau et HTTPS
 
 N'exposez pas OlogicDB en HTTP sur le réseau : les mots de passe et le cookie de session circuleraient en clair. Placez devant lui un proxy HTTPS. Exemple avec nginx, installé sur la même machine :
@@ -303,6 +321,8 @@ Mise à jour : sauvegardez, récupérez la nouvelle version, puis `docker compos
 | Certificat refusé (LDAPS ou SSO) | fournissez l'autorité avec `NODE_EXTRA_CA_CERTS` plutôt que de désactiver la vérification |
 | Jeton d'installation introuvable | il change à chaque démarrage tant que l'installation n'est pas faite |
 | Connexion MySQL 8 refusée pour un compte neuf | activez TLS sur la connexion |
+| Oracle : `ORA-12514` | le nom de service (`lsnrctl services` sur le serveur) |
+| Oracle : sauvegarde en échec | droits sur le `DIRECTORY` et sur `utl_file` ; le détail est repris du journal Data Pump, à côté du fichier |
 | « Le fournisseur d'IA n'a pas répondu correctement » | le bouton **Tester** de l'onglet Assistant IA affiche la cause (clé, modèle, adresse) ; voir aussi les journaux |
 
 Les connexions, les échecs et les changements de comptes, de connexions et de réglages sont dans **Journal › Accès et configuration**.

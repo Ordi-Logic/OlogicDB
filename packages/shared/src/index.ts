@@ -56,6 +56,11 @@ export const connectionSchema = z
     const required = c.engine === 'sqlite' ? 'file' : 'host';
     if (c.useUri && c.engine !== 'mongodb') ctx.addIssue({ code: 'custom', path: ['useUri'], message: 'unsupported' });
     else if (!c.useUri && !c[required]) ctx.addIssue({ code: 'custom', path: [required], message: 'required' });
+    // Oracle : la base est le nom de service, recopié dans la chaîne de connexion avec l'hôte.
+    if (c.engine === 'oracle') {
+      if (!/^[\w.$#-]+$/.test(c.database)) ctx.addIssue({ code: 'custom', path: ['database'], message: 'required' });
+      if (c.host && !/^[\w.:[\]-]+$/.test(c.host)) ctx.addIssue({ code: 'custom', path: ['host'], message: 'invalid' });
+    }
   });
 export type ConnectionInput = z.input<typeof connectionSchema>;
 export type ConnectionData = Omit<z.output<typeof connectionSchema>, 'password' | 'readPassword' | 'uri'>;
@@ -118,7 +123,7 @@ const columnType = z
   .string()
   .trim()
   .max(80)
-  .regex(/^[A-Za-z_][A-Za-z0-9_ ]*(\(\s*(\d+|max)\s*(,\s*-?\d+\s*)?\))?[A-Za-z ]*(\[\])?$/);
+  .regex(/^[A-Za-z_][A-Za-z0-9_ ]*(\(\s*(\d+( +(char|byte))?|max)\s*(,\s*-?\d+\s*)?\))?[A-Za-z ]*(\[\])?$/);
 const defaultSpec = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('value'), value: z.string().max(1000) }),
   z.object({ kind: z.literal('now') }),
@@ -344,6 +349,9 @@ const sqlDatabase = z.string().min(1).max(128);
 /** `confirm` : nom de la base, exigé pour remplacer son contenu. */
 export const sqlRestoreSchema = z.object({ db: sqlDatabase, replace: z.enum(['0', '1']).default('0'), confirm: z.string().optional() });
 /** Chemin absolu d'un fichier `.bak` sur le serveur SQL (Linux, Windows ou partage réseau). */
-const serverFile = z.string().max(260).regex(/^(\/|[A-Za-z]:\\|\\\\)[^\0\r\n]*\.bak$/i);
+export const MSSQL_BACKUP_FILE = /^(\/|[A-Za-z]:\\|\\\\)[^\0\r\n]*\.bak$/i;
+/** Oracle : un objet `DIRECTORY` du serveur, puis un nom de fichier, sans chemin. */
+export const ORACLE_BACKUP_FILE = /^([A-Za-z][\w$#]{0,127}):([\p{L}\p{N}_][\p{L}\p{N}_. -]{0,190}\.dmp)$/iu;
+const serverFile = z.string().max(330).refine((f) => MSSQL_BACKUP_FILE.test(f) || ORACLE_BACKUP_FILE.test(f), 'path');
 export const serverBackupSchema = z.object({ db: sqlDatabase, path: serverFile });
 export const serverRestoreSchema = serverBackupSchema.extend({ replace: z.boolean().default(false), confirm: z.string().optional() });

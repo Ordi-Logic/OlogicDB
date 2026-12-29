@@ -20,6 +20,7 @@
     "ldapts": "^9.3.11",
     "mongodb": "^8.0.0",
     "openid-client": "^6.9.1",
+    "oracledb": "^26.2.0",
     "zod": "^4.6.7"
   }
 }
