@@ -11,8 +11,11 @@ const out = path.join(here, 'dist/app');
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
 
-/** Modules natifs, copiés tels quels ; leurs binaires précompilés conviennent à Electron (Node-API). */
-const NATIVE = ['argon2', 'better-sqlite3'];
+/**
+ * Modules copiés tels quels : les binaires précompilés d'argon2 et better-sqlite3 conviennent à Electron
+ * (Node-API), et oracledb charge ses fichiers par des chemins que le regroupement casserait.
+ */
+const NATIVE = ['argon2', 'better-sqlite3', 'oracledb'];
 /** Compléments facultatifs des pilotes, non installés. */
 const OPTIONAL = [
   'pg-native', 'kerberos', 'snappy', 'aws4', 'socks', 'gcp-metadata', 'mongodb-client-encryption',

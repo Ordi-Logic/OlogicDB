@@ -29,6 +29,11 @@ services:
       test: ['CMD', '/opt/mssql-tools18/bin/sqlcmd', '-C', '-S', 'localhost', '-U', 'sa', '-P', 'Test_pass_123', '-Q', 'select 1']
       interval: 5s
       retries: 60
+  oracle:
+    image: gvenzl/oracle-free:23-slim-faststart
+    environment: { ORACLE_PASSWORD: Test_pass_123 }
+    ports: ['127.0.0.1:51521:1521']
+    healthcheck: { test: ['CMD', 'healthcheck.sh'], interval: 5s, retries: 90 }
   mongodb:
     image: mongo:7
     command: ['--wiredTigerCacheSizeGB', '0.25']

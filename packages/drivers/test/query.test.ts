@@ -9,6 +9,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { BuilderSpec, Engine } from '@ologicdb/shared';
 import { createAdapter, DataError, type ConnectionConfig } from '../src';
+import { ORACLE, oracleSchema, quoted } from './oracle';
 
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'Test_pass_123';
@@ -24,6 +25,8 @@ const SEED = [
   'insert into qorder values (1, 1, 10), (2, 1, 25), (3, 2, 7)',
 ];
 const DROP = ['drop table if exists qorder', 'drop table if exists qclient'];
+
+const forOracle = (sql: string) => quoted(sql, ['qclient', 'qorder', 'id', 'name', 'client_id', 'amount']);
 
 interface Target {
   engine: Engine;
@@ -81,6 +84,14 @@ const targets: Target[] = [
     },
     slow: "waitfor delay '00:00:20'",
   },
+  {
+    engine: 'oracle',
+    config: ORACLE,
+    database: 'QUERYTEST',
+    seed: () => oracleSchema(['QUERYTEST'], SEED.map(forOracle)),
+    // Un calcul : `dbms_session.sleep` ne se laisse pas interrompre.
+    slow: 'select /* sleep */ count(*) from (select level from dual connect by level <= 100000), (select level from dual connect by level <= 100000)',
+  },
 ];
 
 const options = { maxRows: 100 };
@@ -88,6 +99,7 @@ const options = { maxRows: 100 };
 describe.each(targets)('requêtes $engine', ({ engine, config, database, schema, seed, slow }) => {
   const enabled = IT || engine === 'sqlite';
   const db = createAdapter(config);
+  const sql = (text: string) => (engine === 'oracle' ? forOracle(text) : text);
   const spec = (patch: Partial<BuilderSpec>): BuilderSpec => ({
     from: { schema, name: 'qclient' }, joins: [], columns: [], filters: [], sort: [], limit: 100, ...patch,
   });
@@ -98,7 +110,7 @@ describe.each(targets)('requêtes $engine', ({ engine, config, database, schema,
   });
 
   it.runIf(enabled)('exécute une lecture, avec des colonnes de même nom', async () => {
-    const [set] = await db.runQuery(database, 'select c.id, o.id, o.amount from qclient c join qorder o on o.client_id = c.id order by o.id', options);
+    const [set] = await db.runQuery(database, sql('select c.id, o.id, o.amount from qclient c join qorder o on o.client_id = c.id order by o.id'), options);
     expect(set!.columns).toEqual(['id', 'id', 'amount']);
     expect(set!.rows.map((r) => r.slice(0, 2))).toEqual([[1, 1], [1, 2], [2, 3]]);
     expect(Number(set!.rows[1]![2])).toBe(25);
@@ -106,20 +118,20 @@ describe.each(targets)('requêtes $engine', ({ engine, config, database, schema,
   });
 
   it.runIf(enabled)('garde les colonnes d’un résultat vide', async () => {
-    const [set] = await db.runQuery(database, 'select id, name from qclient where id = 99', options);
+    const [set] = await db.runQuery(database, sql('select id, name from qclient where id = 99'), options);
     expect(set).toMatchObject({ rows: [], truncated: false });
     if (engine !== 'sqlite' || set!.columns.length) expect(set!.columns).toEqual(['id', 'name']);
   });
 
   it.runIf(enabled)('limite le nombre de lignes et annonce les écritures', async () => {
-    const [set] = await db.runQuery(database, 'select id from qorder order by id', { maxRows: 2 });
+    const [set] = await db.runQuery(database, sql('select id from qorder order by id'), { maxRows: 2 });
     expect(set).toMatchObject({ rows: [[1], [2]], truncated: true });
-    const [write] = await db.runQuery(database, 'update qorder set amount = amount where client_id = 1', options);
+    const [write] = await db.runQuery(database, sql('update qorder set amount = amount where client_id = 1'), options);
     expect(write!.affected).toBe(2);
   });
 
   it.runIf(enabled)('remonte les erreurs du moteur', async () => {
-    await expect(db.runQuery(database, 'select * from table_absente', options)).rejects.toThrow(/table_absente|absente/i);
+    await expect(db.runQuery(database, sql('select * from table_absente'), options)).rejects.toThrow(/table_absente|absente/i);
   });
 
   it.runIf(enabled)('interrompt une requête abandonnée ou trop longue', async () => {

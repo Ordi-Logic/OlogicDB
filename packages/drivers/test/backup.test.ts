@@ -8,6 +8,7 @@ import mysql from 'mysql2/promise';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAdapter, sqlToolsVersion, type ConnectionConfig, type ToolEngine } from '../src';
+import { ORACLE, oracleSchema, quoted } from './oracle';
 
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'Test_pass_123';
@@ -163,5 +164,44 @@ describe('sauvegarde SQL Server', () => {
     expect(page.rows).toHaveLength(1);
     // La base d'origine est restée accessible.
     expect(await adapter.listDatabases()).toContain('backup_source');
+  });
+});
+
+describe('sauvegarde Oracle', () => {
+  const adapter = createAdapter({ ...ORACLE, timeoutMs: 180_000 });
+  const file = `DATA_PUMP_DIR:ologicdb-${Date.now()}.dmp`;
+  const names = ['customer', 'invoice', 'v_invoice', 'id', 'email', 'customer_id'];
+  const rows = async (database: string) =>
+    (await adapter.browse({ database, name: 'customer' }, { filters: [], sort: [], limit: 10, offset: 0 })).rows;
+
+  beforeAll(async () => {
+    if (!IT) return;
+    await oracleSchema(['BACKUP_COPY']);
+    await oracleSchema(['BACKUP_SOURCE'], DDL.map((s) => quoted(s, names)));
+  });
+
+  it.runIf(IT)('sauvegarde sur son disque et restaure, sous un autre nom puis par-dessus', { timeout: 600_000 }, async () => {
+    const server = adapter.serverBackup!;
+    await server.backup('BACKUP_SOURCE', file);
+    await expect(server.backup('BACKUP_SOURCE', file)).rejects.toMatchObject({ code: 'backup_exists' });
+
+    // Dans un schéma vide, puis par-dessus, puis dans un schéma que la restauration crée.
+    await server.restore('BACKUP_COPY', file, { replace: false });
+    expect(await rows('BACKUP_COPY')).toEqual([[1, 'été@example.org']]);
+    await expect(server.restore('BACKUP_COPY', file, { replace: false })).rejects.toMatchObject({ code: 'restore_conflict' });
+    await server.restore('BACKUP_COPY', file, { replace: true });
+    expect(await rows('BACKUP_COPY')).toEqual([[1, 'été@example.org']]);
+    expect((await adapter.listObjects('BACKUP_COPY')).map((o) => o.name)).toContain('v_invoice');
+    await (await adapter.planAdmin('', { kind: 'dropDatabase', name: 'BACKUP_COPY' })).execute();
+    await server.restore('BACKUP_COPY', file, { replace: false });
+    expect(await rows('BACKUP_COPY')).toHaveLength(1);
+    expect(await rows('BACKUP_SOURCE')).toHaveLength(1);
+  });
+
+  it.runIf(IT)('refuse un fichier absent ou un schéma d’Oracle, sans rien supprimer', { timeout: 300_000 }, async () => {
+    const server = adapter.serverBackup!;
+    await expect(server.restore('BACKUP_SOURCE', 'DATA_PUMP_DIR:absent.dmp', { replace: true })).rejects.toMatchObject({ code: 'tool_failed' });
+    expect(await rows('BACKUP_SOURCE')).toHaveLength(1);
+    await expect(server.backup('SYS', `DATA_PUMP_DIR:sys-${Date.now()}.dmp`)).rejects.toMatchObject({ code: 'forbidden_statement' });
   });
 });

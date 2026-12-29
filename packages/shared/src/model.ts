@@ -4,10 +4,10 @@ export * from './mongo';
 export * from './mongoFilter';
 export * from './mongoTree';
 export * from './mongoUri';
-export const ENGINES = ['postgres', 'mysql', 'mariadb', 'mssql', 'sqlite', 'mongodb'] as const;
+export const ENGINES = ['postgres', 'mysql', 'mariadb', 'mssql', 'oracle', 'sqlite', 'mongodb'] as const;
 export type Engine = (typeof ENGINES)[number];
 export const DEFAULT_PORTS: Record<Engine, number | undefined> = {
-  postgres: 5432, mysql: 3306, mariadb: 3306, mssql: 1433, mongodb: 27017, sqlite: undefined,
+  postgres: 5432, mysql: 3306, mariadb: 3306, mssql: 1433, oracle: 1521, mongodb: 27017, sqlite: undefined,
 };
 export const ROLES = ['admin', 'editor', 'reader'] as const;
 export type Role = (typeof ROLES)[number];
@@ -42,6 +42,8 @@ export const CAPABILITIES: Record<Engine, Capabilities> = {
   postgres: { schemas: true, documents: false },
   mssql: { schemas: true, documents: false },
   mysql: { schemas: false, documents: false },
+  // Une « base » Oracle est déjà un schéma.
+  oracle: { schemas: false, documents: false },
   mariadb: { schemas: false, documents: false },
   sqlite: { schemas: false, documents: false },
   mongodb: { schemas: false, documents: true },
@@ -265,6 +267,7 @@ export const ADMIN_SUPPORT: Record<Engine, readonly AdminKind[]> = {
   mysql: SERVER,
   mariadb: SERVER,
   mssql: SERVER,
+  oracle: SERVER,
   sqlite: [...TABLE_OPS, ...COLUMN_OPS],
   mongodb: [...TABLE_OPS, 'updateView', 'setValidation', ...DATABASE_OPS, ...USER_OPS],
 };

@@ -8,7 +8,8 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { PlanNode } from '@ologicdb/shared';
 import { createAdapter, type ConnectionConfig } from '../src';
-import { mssqlPlan } from '../src/plan';
+import { mssqlPlan, oraclePlan } from '../src/plan';
+import { ORACLE, oracleSchema, quoted } from './oracle';
 
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'Test_pass_123';
@@ -74,12 +75,20 @@ const targets: { engine: string; config: ConnectionConfig; database: string; see
       await c.close();
     },
   },
+  {
+    engine: 'oracle',
+    config: ORACLE,
+    database: 'PLANS',
+    // `values (…), (…)` : admis par le serveur de test (23ai).
+    seed: () => oracleSchema(['PLANS'], DDL.map((s) => quoted(s, ['item', 'id', 'label']))),
+  },
 ];
 
 const flat = (nodes: PlanNode[]): PlanNode[] => nodes.flatMap((n) => [n, ...flat(n.children)]);
 
 describe.each(targets)('plan $engine', ({ engine, config, database, seed }) => {
   const enabled = IT || engine === 'sqlite';
+  const sql = (text: string) => (engine === 'oracle' ? quoted(text, ['item', 'id', 'label']) : text);
   const adapter = createAdapter(config);
   beforeAll(async () => {
     if (enabled) await seed();
@@ -87,15 +96,15 @@ describe.each(targets)('plan $engine', ({ engine, config, database, seed }) => {
   const count = async () => (await adapter.count({ database, ...(engine === 'mssql' ? { schema: 'dbo' } : {}), name: 'item' }, []));
 
   it.runIf(enabled)('signale un parcours complet', async () => {
-    const plan = await adapter.explain!(database, "-- commentaire\nselect * from item where label = 'a';");
+    const plan = await adapter.explain!(database, sql("-- commentaire\nselect * from item where label = 'a';"));
     expect(flat(plan.nodes).some((n) => n.fullScan)).toBe(true);
     expect(plan.raw).toContain('item');
   });
 
   it.runIf(enabled)('n’exécute rien', async () => {
-    await adapter.explain!(database, 'delete from item where id = 1');
-    await adapter.explain!(database, "insert into item values (3, 'c')");
-    await adapter.explain!(database, "update item set label = 'z'");
+    await adapter.explain!(database, sql('delete from item where id = 1'));
+    await adapter.explain!(database, sql("insert into item values (3, 'c')"));
+    await adapter.explain!(database, sql("update item set label = 'z'"));
     for (const text of [
       'select 1; delete from item',
       'select 1\ndelete from item',
@@ -104,7 +113,7 @@ describe.each(targets)('plan $engine', ({ engine, config, database, seed }) => {
       'drop table item',
     ]) {
       // Refusé ou seulement planifié : jamais exécuté.
-      await adapter.explain!(database, text).catch(() => {});
+      await adapter.explain!(database, sql(text)).catch(() => {});
       expect(await count(), text).toBe(2);
     }
   });
@@ -117,6 +126,27 @@ describe('plan SQL Server', () => {
     );
     expect(nodes).toEqual([
       { operation: 'Nested Loops', rows: 2, fullScan: false, children: [{ operation: 'Clustered Index Scan', table: 'item', index: 'pk', fullScan: true, children: [] }] },
+    ]);
+  });
+});
+
+describe('plan Oracle', () => {
+  it('reconstruit l’arbre et signale les parcours complets', () => {
+    const step = (id: number, parent: number | null, operation: string, options: string | null, object: string | null) =>
+      ({ id, parent, operation, options, object, type: operation === 'INDEX' ? 'INDEX' : null, rows: null, cost: null });
+    const [root] = oraclePlan([
+      step(0, null, 'SELECT STATEMENT', null, null),
+      step(1, 0, 'NESTED LOOPS', null, null),
+      step(2, 1, 'TABLE ACCESS', 'FULL', 'item'),
+      step(3, 1, 'INDEX', 'FAST FULL SCAN', 'ix'),
+      step(4, 1, 'INDEX', 'UNIQUE SCAN', 'pk'),
+    ]);
+    expect(flat([root!]).map((n) => [n.operation, n.table ?? n.index, n.fullScan])).toEqual([
+      ['SELECT STATEMENT', undefined, false],
+      ['NESTED LOOPS', undefined, false],
+      ['TABLE ACCESS FULL', 'item', true],
+      ['INDEX FAST FULL SCAN', 'ix', true],
+      ['INDEX UNIQUE SCAN', 'pk', false],
     ]);
   });
 });

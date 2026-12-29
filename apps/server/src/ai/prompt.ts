@@ -6,7 +6,7 @@ export const SCHEMA_MAX = 100_000;
 const COLUMNS_MAX = 20_000;
 
 const NAMES: Record<Engine, string> = {
-  postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', mssql: 'Microsoft SQL Server', sqlite: 'SQLite', mongodb: 'MongoDB',
+  postgres: 'PostgreSQL', mysql: 'MySQL', mariadb: 'MariaDB', mssql: 'Microsoft SQL Server', oracle: 'Oracle Database', sqlite: 'SQLite', mongodb: 'MongoDB',
 };
 
 const MONGO = `The query is a single JSON object, never JavaScript or mongo shell syntax. Allowed forms:

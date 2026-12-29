@@ -9,6 +9,7 @@ import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Engine } from '@ologicdb/shared';
 import { createAdapter, inferColumns, NotFoundError, type ConnectionConfig } from '../src';
+import { ORACLE, oracleSchema, quoted } from './oracle';
 
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'Test_pass_123';
@@ -85,6 +86,16 @@ const targets: Target[] = [
       for (const sql of DDL) await c.request().batch(sql);
       await c.close();
     },
+  },
+  {
+    engine: 'oracle',
+    config: ORACLE,
+    database: 'CONTRACT',
+    seed: () =>
+      oracleSchema(
+        ['CONTRACT'],
+        DDL.map((s) => quoted(s, ['customer', 'invoice', 'v_invoice', 'ix_invoice_customer', 'fk_customer', 'id', 'email', 'customer_id', 'amount'])),
+      ),
   },
 ];
 

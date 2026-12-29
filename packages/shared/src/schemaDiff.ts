@@ -26,8 +26,8 @@ export interface SchemaComparison {
   truncated: boolean;
 }
 
-/** PostgreSQL seul distingue la casse des noms d'une base à l'autre. */
-const folding = (engine: Engine) => (engine === 'postgres' ? (s: string) => s : (s: string) => s.toLowerCase());
+/** PostgreSQL et Oracle distinguent la casse des noms d'une base à l'autre. */
+const folding = (engine: Engine) => (engine === 'postgres' || engine === 'oracle' ? (s: string) => s : (s: string) => s.toLowerCase());
 /** Les index PostgreSQL arrivent comme du SQL, les clés comme des noms. */
 export const bare = (column: string) => column.replace(/^"(.*)"$/, '$1').replaceAll('""', '"');
 

@@ -6,6 +6,7 @@ import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AdminOp, ColumnSpec, Engine } from '@ologicdb/shared';
 import { createAdapter, type Adapter, type ConnectionConfig } from '../src';
+import { ORACLE } from './oracle';
 
 const IT = !!process.env.OLOGICDB_IT;
 const PASSWORD = 'Test_pass_123';
@@ -23,6 +24,7 @@ const sqlTargets: { engine: Engine; config: ConnectionConfig; db: string; schema
   { engine: 'mysql', config: { ...base, engine: 'mysql', port: 53306, username: 'root' }, db: DB, text: 'varchar' },
   { engine: 'mariadb', config: { ...base, engine: 'mariadb', port: 53307, username: 'root' }, db: DB, text: 'varchar' },
   { engine: 'mssql', config: { ...base, engine: 'mssql', port: 51433, username: 'sa' }, db: DB, schema: 'dbo', text: 'nvarchar' },
+  { engine: 'oracle', config: ORACLE, db: DB.toUpperCase(), text: 'varchar2' },
 ];
 
 const column = (name: string, type: string, extra: Partial<ColumnSpec> = {}): ColumnSpec => ({
@@ -36,6 +38,7 @@ describe.each(sqlTargets)('administration $engine', ({ engine, config, db, schem
   const enabled = engine === 'sqlite' || IT;
   const adapter = createAdapter(config);
   const server = engine !== 'sqlite';
+  const oracle = engine === 'oracle';
   const run = (op: AdminOp) => apply(adapter, db, op);
   const ref = (name: string) => ({ database: db, schema, name });
   const describeTable = (name = 'item') => adapter.describe(ref(name));
@@ -48,13 +51,13 @@ describe.each(sqlTargets)('administration $engine', ({ engine, config, db, schem
   describe.runIf(enabled)('opérations', () => {
     beforeAll(async () => {
       if (!server) return;
-      await apply(adapter, '', { kind: 'dropDatabase', name: DB }).catch(() => {});
+      await apply(adapter, '', { kind: 'dropDatabase', name: db }).catch(() => {});
       await apply(adapter, '', { kind: 'createDatabase', name: DB });
     });
     afterAll(async () => {
       if (!IT || !server) return;
-      await apply(adapter, '', { kind: 'dropDatabase', name: DB });
-      expect(await adapter.listDatabases()).not.toContain(DB);
+      await apply(adapter, '', { kind: 'dropDatabase', name: db });
+      expect(await adapter.listDatabases()).not.toContain(db);
     });
 
     it('crée une table avec clé automatique et valeurs par défaut', async () => {
@@ -83,9 +86,9 @@ describe.each(sqlTargets)('administration $engine', ({ engine, config, db, schem
     });
 
     it.runIf(server)('modifie une colonne sans perdre ce qui n’est pas demandé', async () => {
-      await run({ kind: 'alterColumn', schema, name: 'item', column: 'qty', type: 'bigint' });
+      await run({ kind: 'alterColumn', schema, name: 'item', column: 'qty', type: oracle ? 'number(38)' : 'bigint' });
       let qty = (await describeTable()).columns.find((c) => c.name === 'qty')!;
-      expect(qty.type).toMatch(/bigint/);
+      expect(qty.type).toMatch(oracle ? /INTEGER|NUMBER\(38\)/ : /bigint/);
       expect(qty.default).toContain('5');
       expect(qty.nullable).toBe(true);
 
@@ -121,7 +124,7 @@ describe.each(sqlTargets)('administration $engine', ({ engine, config, db, schem
     });
 
     it('crée et supprime une vue, sans exécuter une seconde instruction cachée', async () => {
-      await run({ kind: 'createView', schema, name: 'item_view', definition: 'select id, label from item;' });
+      await run({ kind: 'createView', schema, name: 'item_view', definition: oracle ? 'select "id", "label" from "item";' : 'select id, label from item;' });
       expect((await adapter.listObjects(db, schema)).find((o) => o.name === 'item_view')?.kind).toBe('view');
       await run({ kind: 'dropView', schema, name: 'item_view' });
       expect(await names()).not.toContain('item_view');
@@ -148,7 +151,8 @@ describe.each(sqlTargets)('administration $engine', ({ engine, config, db, schem
     });
 
     it.runIf(server)('gère un compte : droits en lecture, en écriture, puis retrait', async () => {
-      const username = 'ologic_u';
+      // Oracle met les noms de compte en majuscules.
+      const username = oracle ? 'OLOGIC_U' : 'ologic_u';
       const account = { username, host: engine === 'mysql' || engine === 'mariadb' ? '%' : undefined };
       await apply(adapter, db, { kind: 'dropUser', ...account }).catch(() => {});
       await run({ kind: 'createTable', schema, name: 'secret', columns: [column('id', 'integer')] });
@@ -161,7 +165,7 @@ describe.each(sqlTargets)('administration $engine', ({ engine, config, db, schem
 
       // MySQL 8 n'authentifie un compte jamais vu que sur un canal chiffré.
       const tls = engine === 'mysql' ? { tls: true, tlsVerify: false } : {};
-      const as = (password = USER_PASSWORD) => createAdapter({ ...config, ...tls, username, password, database: engine === 'mssql' ? db : '' });
+      const as = (password = USER_PASSWORD) => createAdapter({ ...config, ...tls, username, password, database: engine === 'mssql' ? db : oracle ? config.database : '' });
       const read = () => as().browse(ref('secret'), all);
       const write = () => as().insert(ref('secret'), { values: { id: 1 } });
 
@@ -252,12 +256,22 @@ describe.runIf(IT)('administration mongodb', () => {
   });
 });
 
-const SLEEP: Partial<Record<Engine, string>> = { postgres: 'select pg_sleep(8)', mysql: 'select sleep(8)', mariadb: 'select sleep(8)', mssql: "waitfor delay '00:00:08'" };
+const SLEEP: Partial<Record<Engine, string>> = {
+  postgres: 'select pg_sleep(8)',
+  mysql: 'select sleep(8)',
+  mariadb: 'select sleep(8)',
+  mssql: "waitfor delay '00:00:08'",
+  // Un calcul long, repéré par son commentaire : `dbms_session.sleep` ne s'interrompt pas.
+  oracle: 'select /* sleep */ count(*) from (select level from dual connect by level <= 100000), (select level from dual connect by level <= 100000)',
+};
 
 describe.each(sqlTargets)('vue d’ensemble $engine', ({ engine, config, db, schema }) => {
   const server = engine !== 'sqlite';
-  const name = server ? 'ologic_overview' : db;
-  const reader = 'ologic_overview_u';
+  const oracle = engine === 'oracle';
+  // Oracle met les noms de schéma et de compte en majuscules.
+  const cased = (text: string) => (oracle ? text.toUpperCase() : text);
+  const name = server ? cased('ologic_overview') : db;
+  const reader = cased('ologic_overview_u');
   const adapter = createAdapter(config);
   const host = engine === 'mysql' || engine === 'mariadb' ? '%' : undefined;
 
@@ -271,7 +285,7 @@ describe.each(sqlTargets)('vue d’ensemble $engine', ({ engine, config, db, sch
       await clean();
       if (server) await apply(adapter, '', { kind: 'createDatabase', name });
       await apply(adapter, name, { kind: 'createTable', schema, name: 'mesure', columns: [column('id', 'integer', { nullable: false, primaryKey: true })] });
-      await apply(adapter, name, { kind: 'createView', schema, name: 'mesure_vue', definition: 'select id from mesure' });
+      await apply(adapter, name, { kind: 'createView', schema, name: 'mesure_vue', definition: oracle ? 'select "id" from "mesure"' : 'select id from mesure' });
       await adapter.insert({ database: name, schema, name: 'mesure' }, { values: { id: 1 } });
     });
     afterAll(clean);
@@ -309,6 +323,7 @@ describe.each(sqlTargets)('vue d’ensemble $engine', ({ engine, config, db, sch
       await expect(limited.server!.info()).resolves.toHaveProperty('version');
       // SQL Server refuse la liste plutôt que de la tronquer : son message est montré tel quel.
       if (engine === 'mssql') await expect(limited.server!.sessions()).rejects.toThrow(/permission/i);
+      else if (oracle) await expect(limited.server!.sessions()).rejects.toThrow(/ORA-00942/);
       else await expect(limited.server!.sessions()).resolves.toBeInstanceOf(Array);
     });
 

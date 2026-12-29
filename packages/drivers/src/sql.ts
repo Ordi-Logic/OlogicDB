@@ -26,7 +26,10 @@ export interface Dialect {
   /** Valeurs que l'application ne sait pas réécrire fidèlement. */
   readOnly?(column: Column): boolean;
   paginate(order: string, limit: number, offset: number): string;
-  insertDefaults(table: string): string;
+  /** `columns` : les colonnes de la table, citées (Oracle n'a pas `default values`). */
+  insertDefaults(table: string, columns: string[]): string;
+  /** Écriture de plusieurs lignes, pour les moteurs sans `values (…), (…)`. */
+  insertMany?(table: string, columns: string[], tuples: string[]): string;
 }
 
 export interface Sql {
@@ -134,16 +137,17 @@ export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
         const description = await describe(exec, ref);
         const params: Param[] = [];
         const clause = where(description, filters, params);
-        const { rows } = await exec(`select count(*) as n from ${d.table(ref)}${clause}`, params);
+        const { rows } = await exec(`select count(*) as ${d.quote('n')} from ${d.table(ref)}${clause}`, params);
         return Number(rows[0]!.n);
       }),
 
     insert: (ref, { values = {} }) =>
       session(ref.database, true, async (exec) => {
-        const entries = writable(await describe(exec, ref), values);
+        const description = await describe(exec, ref);
+        const entries = writable(description, values);
         const sql = entries.length
           ? `insert into ${d.table(ref)} (${entries.map((e) => e[0]).join(', ')}) values (${entries.map((_, i) => d.param(i + 1)).join(', ')})`
-          : d.insertDefaults(d.table(ref));
+          : d.insertDefaults(d.table(ref), description.columns.map((c) => d.quote(c.name)));
         await exec(sql, entries.map((e) => e[1]));
       }),
 
@@ -196,9 +200,12 @@ export function sqlImport({ dialect: d, describe, transaction, importWrapper }: 
       for (const batch of batches(values)) {
         const params: Param[] = [];
         const tuple = (row: Values) => `(${batch.columns.map((c) => d.param(params.push(row[c]!))).join(', ')})`;
-        const sql = batch.columns.length
-          ? wrap(`insert into ${d.table(ref)} (${batch.columns.map(d.quote).join(', ')}) values ${batch.rows.map(tuple).join(', ')}`)
-          : d.insertDefaults(d.table(ref));
+        const insert = () => {
+          const columns = batch.columns.map(d.quote);
+          const tuples = batch.rows.map(tuple);
+          return d.insertMany?.(d.table(ref), columns, tuples) ?? `insert into ${d.table(ref)} (${columns.join(', ')}) values ${tuples.join(', ')}`;
+        };
+        const sql = batch.columns.length ? wrap(insert()) : d.insertDefaults(d.table(ref), description.columns.map((c) => d.quote(c.name)));
         await exec(sql, params).catch((err: Error) => {
           throw new DataError('invalid_import', `${done + 1}–${done + batch.rows.length} : ${err.message}`);
         });

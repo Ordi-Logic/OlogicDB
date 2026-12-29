@@ -96,6 +96,37 @@ export function mssqlPlan(xml: string): PlanNode[] {
   return roots;
 }
 
+export interface OraclePlanRow {
+  id: number;
+  parent: number | null;
+  operation: string;
+  options: string | null;
+  object: string | null;
+  type: string | null;
+  rows: number | null;
+  cost: number | null;
+}
+
+/** Lignes de `PLAN_TABLE`, dans l'ordre de leurs identifiants. */
+export function oraclePlan(rows: OraclePlanRow[]): PlanNode[] {
+  const roots: PlanNode[] = [];
+  const byId = new Map<number, PlanNode>();
+  for (const r of rows) {
+    const operation = [r.operation, r.options].filter(Boolean).join(' ');
+    const index = r.operation === 'INDEX' || !!r.type?.startsWith('INDEX');
+    const step = node(operation, {
+      [index ? 'index' : 'table']: r.object,
+      rows: r.rows,
+      cost: r.cost,
+      // « STORAGE FULL » sur Exadata, « FAST FULL SCAN » pour un index.
+      fullScan: /^TABLE ACCESS (\w+ )*FULL\b|^INDEX (FAST )?FULL SCAN/.test(operation),
+    });
+    byId.set(r.id, step);
+    (byId.get(r.parent ?? -1)?.children ?? roots).push(step);
+  }
+  return roots;
+}
+
 /** Lignes d'`EXPLAIN QUERY PLAN` : identifiant, parent, inutilisé, description. */
 export function sqlitePlan(rows: unknown[][]): PlanNode[] {
   const roots: PlanNode[] = [];

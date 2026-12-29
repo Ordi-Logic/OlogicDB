@@ -68,6 +68,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
   );
   const sqlite = form.engine === 'sqlite';
   const mongo = form.engine === 'mongodb';
+  const oracle = form.engine === 'oracle';
   const byUri = mongo && !!form.useUri && !guided;
   const mode = guided && mongo ? 'guided' : byUri ? 'uri' : 'fields';
 
@@ -142,8 +143,8 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
             <Field label={t('connections.password')} help={connection?.hasPassword ? t('connections.keepPassword') : undefined}>
               <input {...text('password')} type="password" autoComplete="new-password" />
             </Field>
-            <Field label={t(mongo ? 'connections.authSource' : 'connections.database')}>
-              <input {...text('database')} placeholder={mongo ? 'admin' : ''} />
+            <Field label={t(mongo ? 'connections.authSource' : oracle ? 'connections.service' : 'connections.database')}>
+              <input {...text('database')} placeholder={mongo ? 'admin' : oracle ? 'FREEPDB1' : ''} required={oracle} />
             </Field>
             {check('tls')}
             {form.tls && check('tlsVerify')}
