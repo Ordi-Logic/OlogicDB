@@ -60,6 +60,8 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
   const [bulk, setBulk] = useState<{ remove: boolean; selection: BulkTarget } | null>(null);
   const [explaining, setExplaining] = useState(false);
   const [menu, setMenu] = useState<Menu>(null);
+  /** Position du menu des autres actions, s'il est ouvert. */
+  const [more, setMore] = useState<{ x: number; y: number } | null>(null);
   const [fielding, setFielding] = useState<Fielding>(null);
   /** Documents cochés, désignés par leur `_id` pour survivre à une relecture. */
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
@@ -200,6 +202,18 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
         : []),
     ];
   };
+  const moreItems = [
+    ...(editable ? [{ label: t('admin.import'), run: () => setImporting(true) }] : []),
+    ...([['csv', 'data.exportCsv'], ['json', 'data.exportJson'], ['ndjson', 'mongo.exportNdjson']] as const).map(([format, label]) => (
+      { label: t(label), disabled: exporting.isPending, run: () => exporting.mutate(format) }
+    )),
+    ...(editable
+      ? [
+          { label: t('mongo.bulkEdit'), run: () => setBulk({ remove: false, selection: { filter: applied } }) },
+          { label: t('mongo.deleteByFilter'), danger: true, run: () => setBulk({ remove: true, selection: { filter: applied } }) },
+        ]
+      : []),
+  ];
   const save = (change: Change) => {
     const keys = fielding?.index === undefined ? chosen : [page!.keys[fielding.index]];
     write.mutate({ method: 'POST', path: 'mongo/modify', body: { keys, ...change } });
@@ -251,19 +265,9 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
         <SavedFilters saved={saved} applied={applied} onLoad={load} />
       </FilterBar>
 
-      <div className="actions toolbar">
-        {editable && <button onClick={() => openEditor(null)}>{t('data.addDocument')}</button>}
-        {editable && <button onClick={() => setImporting(true)}>{t('admin.import')}</button>}
-        <button onClick={() => { cursors.current.clear(); void client.invalidateQueries({ queryKey: scope }); }}>{t('common.refresh')}</button>
-        <button onClick={() => exporting.mutate('csv')} disabled={exporting.isPending}>{t('data.exportCsv')}</button>
-        <button onClick={() => exporting.mutate('json')} disabled={exporting.isPending}>{t('data.exportJson')}</button>
-        <button onClick={() => exporting.mutate('ndjson')} disabled={exporting.isPending}>{t('mongo.exportNdjson')}</button>
-        <button onClick={() => setExplaining(true)}>{t('mongo.explain')}</button>
-        {editable && <button onClick={() => setBulk({ remove: false, selection: { filter: applied } })}>{t('mongo.bulkEdit')}</button>}
-        {editable && <button className="danger" onClick={() => setBulk({ remove: true, selection: { filter: applied } })}>{t('mongo.deleteByFilter')}</button>}
-      </div>
-
       <div className="actions view-bar">
+        {editable && <button aria-label={t('data.addDocument')} title={t('data.addDocument')} onClick={() => openEditor(null)}><Icon name="plus" /></button>}
+        <button aria-label={t('common.refresh')} title={t('common.refresh')} onClick={() => { cursors.current.clear(); void client.invalidateQueries({ queryKey: scope }); }}><Icon name="refresh" /></button>
         {view === 'table' && (
           <>
             <button className="toggle-button" aria-pressed={prefs.flat} onClick={() => setPrefs({ ...prefs, flat: !prefs.flat })}>
@@ -297,8 +301,23 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
             </details>
           </>
         )}
+        <button onClick={() => setExplaining(true)}>{t('mongo.explain')}</button>
         <span className="spacer" />
         <ViewSwitch value={view} onChange={setView} />
+        <button
+          aria-label={t('mongo.moreActions')}
+          title={t('mongo.moreActions')}
+          aria-haspopup="menu"
+          aria-expanded={!!more}
+          // Menu ouvert : sans cela, il se fermerait à l'appui puis rouvrirait au clic.
+          onPointerDown={(e) => more && e.stopPropagation()}
+          onClick={(e) => {
+            const { right, bottom } = e.currentTarget.getBoundingClientRect();
+            setMore(more ? null : { x: right - 220, y: bottom + 4 });
+          }}
+        >
+          <Icon name="more" />
+        </button>
       </div>
 
       {chosen.length > 0 && (
@@ -351,6 +370,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
       </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} title={menu.path} items={menuItems(menu)} onClose={() => setMenu(null)} />}
+      {more && <ContextMenu x={more.x} y={more.y} title={t('mongo.moreActions')} items={moreItems} onClose={() => setMore(null)} />}
       {fielding && (
         <FieldDialog
           path={fielding.path}

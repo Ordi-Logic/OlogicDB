@@ -202,6 +202,7 @@ td .badge { margin: 0; }
 .column-resizer { position: absolute; top: 0; right: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; user-select: none; z-index: 1; }
 .column-resizer:hover, .column-resizer.active { background: var(--accent); }
 .view-bar { min-height: 32px; }
+.view-bar > button { display: inline-flex; align-items: center; justify-content: center; min-width: 34px; min-height: 34px; }
 .segmented { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .segmented button { display: inline-flex; border: 0; border-radius: 0; padding: 7px 12px; background: none; color: var(--muted); }
 .segmented button + button { border-left: 1px solid var(--border); }

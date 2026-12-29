@@ -395,7 +395,8 @@ test('outils MongoDB sur les documents : formulaire, explain, lot, import et exp
   await dialog.getByRole('button', { name: 'Close' }).last().click();
 
   // Modification puis suppression sur le filtre.
-  await button('Bulk edit').click();
+  await button('More actions').click();
+  await page.getByRole('menuitem', { name: 'Bulk edit' }).click();
   await dialog.getByLabel('Field', { exact: true }).fill('vu');
   await dialog.getByLabel('New value').fill('true');
   await dialog.getByRole('button', { name: 'Preview' }).click();
@@ -404,7 +405,8 @@ test('outils MongoDB sur les documents : formulaire, explain, lot, import et exp
   await expect(dialog.getByText('Done: 10 processed.')).toBeVisible();
   expect(await stock.countDocuments({ vu: true })).toBe(10);
   await dialog.getByRole('button', { name: 'Close' }).click();
-  await button('Delete by filter').click();
+  await button('More actions').click();
+  await page.getByRole('menuitem', { name: 'Delete by filter' }).click();
   await expect(dialog.getByText('10 documents affected')).toBeVisible();
   await dialog.getByRole('button', { name: 'Execute' }).click();
   await expect(dialog.getByText('Done: 10 processed.')).toBeVisible();
@@ -412,7 +414,8 @@ test('outils MongoDB sur les documents : formulaire, explain, lot, import et exp
   await expect(main.getByText('0 in total')).toBeVisible();
 
   // Import NDJSON.
-  await button('Import').click();
+  await button('More actions').click();
+  await page.getByRole('menuitem', { name: 'Import' }).click();
   await dialog.locator('input[type=file]').setInputFiles({ name: 'x.ndjson', mimeType: 'application/x-ndjson', buffer: Buffer.from('{"_id": "i1", "lot": 1}\n{"_id": "s02"}\n') });
   await expect(dialog.getByText('2 documents, NDJSON format')).toBeVisible();
   await dialog.getByLabel('Stop at the first error').uncheck();
@@ -422,7 +425,8 @@ test('outils MongoDB sur les documents : formulaire, explain, lot, import et exp
   await expect(main.getByText('1 in total')).toBeVisible();
 
   const download = page.waitForEvent('download');
-  await button('Export NDJSON').click();
+  await button('More actions').click();
+  await page.getByRole('menuitem', { name: 'Export NDJSON' }).click();
   expect((await download).suggestedFilename()).toBe('stock.ndjson');
 
   await db.dropDatabase();

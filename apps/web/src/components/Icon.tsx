@@ -8,6 +8,8 @@ const PATHS = {
   audit: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4',
   account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
   logout: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9',
+  plus: 'M12 5v14M5 12h14',
+  more: 'M12 4a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12 18a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
   refresh: 'M20 11a8 8 0 1 0-2 6.5M20 4v7h-7',
   close: 'M6 6l12 12M18 6L6 18',
   chevronRight: 'M9 5l7 7-7 7',
