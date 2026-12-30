@@ -5,8 +5,9 @@ import Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { testLicense, testPublicKey } from '../../../test/license';
 import { buildApp } from '../src/app';
-import { createContext } from '../src/context';
+import { createContext, type AppContext } from '../src/context';
 import { createVault, loadKey } from '../src/crypto';
 import { loadEnv } from '../src/env';
 import { openStore, readBootstrap, type StoreChoice } from '../src/store';
@@ -23,6 +24,7 @@ describe.each(stores)('API avec configuration $type', (store) => {
   const env = { ...loadEnv({ OLOGICDB_DATA_DIR: dataDir }), webDir: '/absent' };
   const vault = createVault(loadKey(dataDir));
   let app: FastifyInstance;
+  let ctx: AppContext;
 
   beforeAll(async () => {
     if (store.type === 'mongodb' && IT) {
@@ -35,7 +37,8 @@ describe.each(stores)('API avec configuration $type', (store) => {
     const db = new Database(path.join(sqliteDir, 'shop.db'));
     db.exec('create table product (id integer primary key, label text)');
     db.close();
-    app = await buildApp(createContext(env, vault, null, 'jeton'));
+    ctx = createContext(env, vault, null, 'jeton', testPublicKey);
+    app = await buildApp(ctx);
   });
   afterAll(async () => {
     await app.close();
@@ -64,6 +67,7 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect(ok.status).toBe(200);
       expect(ok.body).not.toHaveProperty('passwordHash');
       admin = ok.cookie;
+      await ctx.repo().saveSetting('license', testLicense());
       expect((await call('POST', '/api/setup', setup)).status).toBe(409);
       expect(readBootstrap(dataDir, vault)).toEqual(store);
     });

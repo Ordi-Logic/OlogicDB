@@ -3,10 +3,13 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AUDIT_CATEGORIES, type AuditEntry } from '@ologicdb/shared/model';
 import { api } from '../api';
+import { useFeature } from '../license';
+import { ProNotice } from './ProNotice';
 import { ErrorMessage, Tabs } from './ui';
 
 export function AuditPage() {
   const { t, i18n } = useTranslation();
+  const fullAudit = useFeature('audit-full');
   // Séparées pour que les connexions des utilisateurs ne noient pas les écritures.
   const [category, setCategory] = useState<(typeof AUDIT_CATEGORIES)[number]>('data');
   const query = useQuery({
@@ -17,6 +20,7 @@ export function AuditPage() {
   return (
     <>
       <p className="muted">{t('audit.help')}</p>
+      {!fullAudit && <ProNotice />}
       <Tabs items={AUDIT_CATEGORIES.map((c) => ({ id: c, label: t(`audit.categories.${c}`) }))} value={category} onChange={setCategory} />
       <ErrorMessage error={query.error} />
       {query.data?.length === 0 && <p className="muted">{t('common.empty')}</p>}

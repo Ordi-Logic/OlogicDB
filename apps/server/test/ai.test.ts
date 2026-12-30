@@ -7,8 +7,9 @@ import Database from 'better-sqlite3';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildPrompt, SCHEMA_MAX } from '../src/ai/prompt';
+import { testLicense, testPublicKey } from '../../../test/license';
 import { buildApp } from '../src/app';
-import { createContext } from '../src/context';
+import { createContext, type AppContext } from '../src/context';
 import { createVault, loadKey } from '../src/crypto';
 import { loadEnv } from '../src/env';
 
@@ -39,6 +40,7 @@ describe('assistant IA', () => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'ologicdb-ai-'));
   const env = { ...loadEnv({ OLOGICDB_DATA_DIR: dataDir }), webDir: '/absent' };
   let app: FastifyInstance;
+  let ctx: AppContext;
   let provider: Server;
   let url = '';
   let admin = '';
@@ -91,9 +93,11 @@ describe('assistant IA', () => {
     const db = new Database(path.join(sqliteDir, 'shop.db'));
     db.exec("create table client (id integer primary key, email text); insert into client values (1, 'donnee-privee@example.org')");
     db.close();
-    app = await buildApp(createContext(env, createVault(loadKey(dataDir)), null, 'jeton'));
+    ctx = createContext(env, createVault(loadKey(dataDir)), null, 'jeton', testPublicKey);
+    app = await buildApp(ctx);
     const setup = { token: 'jeton', store: { type: 'sqlite' }, admin: { username: 'root', password: PASSWORD }, language: 'fr' };
     admin = (await call('POST', '/api/setup', setup, '')).cookie;
+    await ctx.repo().saveSetting('license', testLicense());
     const lea = await call('POST', '/api/users', { username: 'lea', password: PASSWORD, role: 'reader' });
     reader = (await call('POST', '/api/auth/login', { username: 'lea', password: PASSWORD }, '')).cookie;
     connectionId = (await call('POST', '/api/connections', { ...connection, userIds: [lea.body.id] })).body.id;

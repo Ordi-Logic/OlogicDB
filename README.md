@@ -34,6 +34,38 @@ Disponible :
 
 Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base elle-même, donnez à la connexion un compte aux droits limités.
 
+## Éditions et licence
+
+| | Community (gratuite) | Pro (99 $ CA, achat unique, par installation) |
+|---|---|---|
+| Utilisateurs, connexions, les sept moteurs, données, requêtes, constructeur, import et export, sauvegarde, administration | oui | oui |
+| Connexion LDAP / Active Directory et SSO | non | oui |
+| Journal | 7 derniers jours affichés (tout reste enregistré) | complet |
+| Comparaison de structures, diagramme, plan d'exécution | non | oui |
+| Assistant IA | non | oui |
+| Mises à jour et support par courriel | — | 12 mois inclus |
+
+Les versions publiées pendant les 12 mois restent Pro à vie ; une version plus récente repasse en Community tant que la licence n'est pas renouvelée.
+
+Un administrateur saisit la clé dans **Menu → Licence**. Elle est vérifiée sur place, **sans connexion à Internet**.
+
+**Mise à jour depuis la 0.4 :** les fonctions marquées « non » ci-dessus demandent désormais une licence. Sans elle, les comptes LDAP et SSO ne peuvent plus se connecter ; gardez un administrateur local.
+
+### Données envoyées
+
+Au démarrage puis chaque jour, OlogicDB envoie à `https://licensing.ordilogic.ca` :
+
+- l'identifiant aléatoire de l'installation, la version et le type d'installation (Docker, service, bureau) ;
+- le matériel : processeur, mémoire, système ;
+- la clé de licence, le cas échéant ;
+- le nombre d'utilisateurs et de connexions, et les moteurs utilisés.
+
+Aucun nom, adresse de serveur, courriel ni donnée de vos bases. Le service voit l'adresse IP publique de la connexion. Une clé attribuée en ligne à l'installation est reçue en retour et activée. `OLOGICDB_LICENSING=off` coupe ces envois ; la saisie manuelle de la clé reste possible.
+
+### Licence du code
+
+Le code est distribué sous [Elastic License 2.0](LICENSE) : usage et modification libres, mais il est interdit de contourner la clé de licence ou d'offrir OlogicDB comme service hébergé à des tiers.
+
 ## Requêtes saisies
 
 Une requête s'exécute avec **tous les droits du compte de base** de la connexion : un éditeur peut donc faire tout ce que ce compte permet, au-delà de la base affichée.
@@ -218,6 +250,7 @@ Elles peuvent aussi être écrites dans un fichier `.env` à la racine du dépô
 | `OLOGICDB_TRUST_PROXY` | désactivé | `1` : faire confiance aux en-têtes du proxy |
 | `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore` |
 | `OLOGICDB_SETUP_TOKEN` | aléatoire | jeton d'installation imposé |
+| `OLOGICDB_LICENSING` | activé | `off` : aucun envoi au service de licences |
 
 **Sauvegarde** : conservez le dossier de données. Sans la clé maître, les mots de passe des connexions sont perdus.
 

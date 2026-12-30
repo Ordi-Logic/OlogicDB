@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import Database from 'better-sqlite3';
+import { testLicense } from '../test/license';
 
 test('installation, connexion, exploration, langue et thème', async ({ page }) => {
   mkdirSync('test-results/e2e-data/sqlite', { recursive: true });
@@ -129,4 +130,22 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await page.getByRole('button', { name: 'Users', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   expect(problems).toEqual([]);
+});
+
+// Les parcours suivants utilisent les fonctions Pro : la licence des tests reste active.
+test('licence : fonctions Pro verrouillées, puis activées par la clé', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel(/^(Username|Identifiant)$/).fill('admin');
+  await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
+  await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
+  await page.getByRole('button', { name: 'Menu', exact: true }).click();
+  await page.getByRole('button', { name: /^(Audit log|Journal)$/ }).click();
+  await expect(page.locator('.pro-notice')).toBeVisible();
+  await page.getByRole('button', { name: /^(License|Licence)$/ }).click();
+  await page.getByLabel(/^(License key|Clé de licence)$/).fill(testLicense());
+  await page.getByRole('button', { name: /^(Activate|Activer)$/ }).click();
+  await expect(page.getByText('Pro', { exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/licence.png', fullPage: true });
+  await page.getByRole('button', { name: /^(Audit log|Journal)$/ }).click();
+  await expect(page.locator('.pro-notice')).toHaveCount(0);
 });

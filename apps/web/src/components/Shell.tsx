@@ -23,11 +23,14 @@ import { DatabasePage as SqlDatabasePage } from './sql/DatabasePage';
 import { ServerPage as SqlServerPage } from './sql/ServerPage';
 import { CompareTab } from './sql/CompareTab';
 import { DiagramTab } from './sql/DiagramTab';
+import { LicensePage } from './LicensePage';
+import { ProNotice } from './ProNotice';
+import { useFeature } from '../license';
 import { tools, Tree, type DatabaseTarget, type ObjectSection, type ObjectTarget, type Tool } from './Tree';
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
-type Page = 'home' | 'connections' | 'users' | 'authentication' | 'assistant' | 'audit' | 'account';
+type Page = 'home' | 'connections' | 'users' | 'authentication' | 'assistant' | 'audit' | 'license' | 'account';
 
 type Tab = { id: string; title: string; connectionId: string } & (
   | { kind: 'object'; target: ObjectTarget; section: ObjectSection }
@@ -44,6 +47,7 @@ const clampWidth = (w: number) => Math.min(Math.max(w, 220), Math.round(window.i
 
 export function Shell({ user }: { user: User }) {
   const { t } = useTranslation();
+  const schemaTools = useFeature('schema-tools');
   const client = useQueryClient();
   const [active, setActive] = useState<string>('home');
   const [tabs, setTabs] = useState<Tab[]>([]);
@@ -128,7 +132,7 @@ export function Shell({ user }: { user: User }) {
 
   // Le mot de passe d'un compte externe se gère dans l'annuaire ou chez le fournisseur.
   const own: Page[] = user.source === 'local' ? ['account'] : [];
-  const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'authentication', 'assistant', 'audit', ...own] : ['home', ...own];
+  const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'authentication', 'assistant', 'audit', 'license', ...own] : ['home', ...own];
   // Une connexion supprimée ne doit plus garder d'onglet ouvert.
   const visible = tabs.filter((x) => connections.data?.some((c) => c.id === x.connectionId));
   const current = visible.find((x) => x.id === active);
@@ -248,6 +252,7 @@ export function Shell({ user }: { user: User }) {
           {active === 'authentication' && <AuthSettingsPage />}
           {active === 'assistant' && <AiSettingsPage />}
           {active === 'audit' && <AuditPage />}
+          {active === 'license' && <LicensePage />}
           {active === 'account' && <AccountPage />}
         </div>
         {/* Les onglets restent montés pour conserver filtres, tri et page en changeant d'onglet. */}
@@ -301,8 +306,9 @@ export function Shell({ user }: { user: User }) {
             {tab.kind === 'query' && (
               <QueryTab target={tab.target} initial={tab.initial} assistant={!!connections.data?.find((c) => c.id === tab.connectionId)?.assistant} />
             )}
-            {tab.kind === 'diagram' && <DiagramTab target={tab.target} onOpen={openObject} />}
-            {tab.kind === 'compare' && (
+            {(tab.kind === 'diagram' || tab.kind === 'compare') && !schemaTools && <ProNotice />}
+            {tab.kind === 'diagram' && schemaTools && <DiagramTab target={tab.target} onOpen={openObject} />}
+            {tab.kind === 'compare' && schemaTools && (
               <CompareTab target={tab.target} connections={connections.data ?? []} onOpenScript={(target, script) => openTool('query', target, script)} />
             )}
             {tab.kind === 'builder' && (

@@ -4,7 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { QUERY_LIMITS, type ResultSet, type SavedQuery, type TableColumns } from '@ologicdb/shared/model';
 import { api } from '../api';
 import { Assistant } from './Assistant';
+import { Icon } from './Icon';
 import { Modal } from './Modal';
+import { useFeature } from '../license';
 import { PlanDialog } from './sql/PlanDialog';
 import { ResultGrid } from './ResultGrid';
 import type { DatabaseTarget } from './Tree';
@@ -18,6 +20,7 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const mongo = target.engine === 'mongodb';
+  const schemaTools = useFeature('schema-tools');
   const [start] = useState(initial ?? (mongo ? MONGO_TEMPLATE : ''));
   const [text, setText] = useState(start);
   /** Nom en cours de saisie ; null : boîte fermée. (`window.prompt` n'existe pas sous Electron.) */
@@ -92,7 +95,10 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
         <button className="primary" onClick={() => execute()} disabled={run.isPending} title="Ctrl+Enter">{t('query.run')}</button>
         {run.isPending && <button onClick={() => abort.current?.abort()}>{t('query.cancel')}</button>}
         {!mongo && (
-          <button disabled={!text.trim()} onClick={() => setExplaining(editor.current?.text() ?? text)}>{t('plan.explain')}</button>
+          <button disabled={!schemaTools || !text.trim()} title={schemaTools ? undefined : t('license.required')} onClick={() => setExplaining(editor.current?.text() ?? text)}>
+            {!schemaTools && <Icon name="lock" />}
+            {t('plan.explain')}
+          </button>
         )}
         <button
           disabled={!text.trim()}

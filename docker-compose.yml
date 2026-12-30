@@ -10,5 +10,7 @@ services:
       # OLOGICDB_SECURE_COOKIE: '1'
       # OLOGICDB_TRUST_PROXY: '1'
       OLOGICDB_DATA_DIR: /data
+      # Aucun envoi au service de licences :
+      # OLOGICDB_LICENSING: 'off'
 volumes:
   ologicdb-data:

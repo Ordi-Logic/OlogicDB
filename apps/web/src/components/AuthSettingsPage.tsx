@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DEFAULT_ROLES, OIDC_CALLBACK_PATH, type AuthSettingsView } from '@ologicdb/shared/model';
 import { api } from '../api';
+import { ProNotice } from './ProNotice';
+import { useFeature } from '../license';
 import { ErrorMessage, Field } from './ui';
 
 type Provider = 'ldap' | 'oidc';
@@ -19,6 +21,7 @@ export function AuthSettingsPage() {
 
 function SettingsForm({ initial }: { initial: AuthSettingsView }) {
   const { t } = useTranslation();
+  const licensed = useFeature('external-auth');
   const client = useQueryClient();
   const [draft, setDraft] = useState<Draft>(() => ({
     ...initial,
@@ -112,6 +115,7 @@ function SettingsForm({ initial }: { initial: AuthSettingsView }) {
         save.mutate();
       }}
     >
+      {!licensed && <ProNotice />}
       <p className="muted">{t('auth.help')}</p>
 
       <fieldset>

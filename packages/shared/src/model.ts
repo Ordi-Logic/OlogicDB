@@ -373,6 +373,27 @@ export interface AuthSettingsView {
   ldap: LdapSettings & { hasBindPassword: boolean };
   oidc: OidcSettings & { hasClientSecret: boolean };
 }
+/** Fonctionnalités réservées à l'édition Pro. */
+export const PRO_FEATURES = ['external-auth', 'audit-full', 'schema-tools', 'ai-assistant'] as const;
+export type LicenseFeature = (typeof PRO_FEATURES)[number];
+/** Jours du journal affichés en édition Community ; tout reste enregistré. */
+export const COMMUNITY_AUDIT_DAYS = 7;
+export interface LicenseInfo {
+  edition: 'community' | 'pro';
+  features: LicenseFeature[];
+}
+/** `outdated` : cette version a été publiée après la fin des mises à jour de la licence. */
+export type LicenseState = 'community' | 'active' | 'grace' | 'expired' | 'outdated';
+export interface LicenseView extends LicenseInfo {
+  state: LicenseState;
+  licensedTo: string | null;
+  expiresAt: string | null;
+  supportUntil: string | null;
+  releaseDate: string;
+  instanceId: string;
+  checkin: { enabled: boolean; last: { at: number; result: string } | null };
+}
+
 export interface AuthProviders {
   ldap: boolean;
   oidc: { label: string } | null;

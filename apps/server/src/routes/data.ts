@@ -2,12 +2,13 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Adapter, ObjectRef } from '@ologicdb/drivers';
 import {
-  AUDIT_CATEGORIES, browseSchema, countSchema, DATA_ACTIONS, SECURITY_ACTIONS, deleteSchema, EXPORT_MAX_ROWS, exportSchema, insertSchema, updateSchema, type AuditEntry,
+  AUDIT_CATEGORIES, browseSchema, COMMUNITY_AUDIT_DAYS, countSchema, DATA_ACTIONS, SECURITY_ACTIONS, deleteSchema, EXPORT_MAX_ROWS, exportSchema, insertSchema, updateSchema, type AuditEntry,
 } from '@ologicdb/shared';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { toCsv, toDataPage, toJson } from '../encode';
 import { HttpError } from '../errors';
+import { hasFeature } from '../licensing/service';
 import { remote } from '../remote';
 import type { StoredConnection, StoredUser } from '../store';
 import type { OpenOptions } from './connections';
@@ -97,6 +98,9 @@ export function dataRoutes(app: FastifyInstance, ctx: AppContext, { authorized, 
   app.get('/api/audit', async (req) => {
     await requireUser(ctx, req, 'admin');
     const { category } = z.object({ category: z.enum(AUDIT_CATEGORIES).optional() }).parse(req.query);
-    return ctx.repo().listAudit(500, category && { data: DATA_ACTIONS, security: SECURITY_ACTIONS }[category]);
+    const entries = await ctx.repo().listAudit(500, category && { data: DATA_ACTIONS, security: SECURITY_ACTIONS }[category]);
+    if (await hasFeature(ctx, 'audit-full')) return entries;
+    const since = Date.now() - COMMUNITY_AUDIT_DAYS * 86_400_000;
+    return entries.filter((e) => e.at >= since);
   });
 }

@@ -4,12 +4,13 @@ import { currentUser, newLocalUser, publicUser, startSession } from '../auth';
 import type { AppContext } from '../context';
 import { safeEqual } from '../crypto';
 import { HttpError } from '../errors';
+import { licenseInfo } from '../licensing/service';
 import { openStore, writeBootstrap, DuplicateError } from '../store';
 
 export function setupRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/status', async (req) => {
     const user = ctx.store ? await currentUser(ctx, req) : null;
-    return { installed: !!ctx.store, user: user && publicUser(user) };
+    return { installed: !!ctx.store, user: user && publicUser(user), ...(user && { license: await licenseInfo(ctx) }) };
   });
 
   let installing = false;
@@ -36,6 +37,7 @@ export function setupRoutes(app: FastifyInstance, ctx: AppContext) {
       }
       ctx.store = store;
       ctx.setupToken = null;
+      ctx.checkin?.start();
       await startSession(ctx, req, reply, admin.id);
       return publicUser(admin);
     } finally {

@@ -3,6 +3,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AI_DEFAULT_MODEL, AI_PROVIDERS, type AiSettings, type AiSettingsView } from '@ologicdb/shared/model';
 import { api } from '../api';
+import { ProNotice } from './ProNotice';
+import { useFeature } from '../license';
 import { ErrorMessage, Field } from './ui';
 
 export function AiSettingsPage() {
@@ -15,6 +17,7 @@ export function AiSettingsPage() {
 
 function SettingsForm({ initial }: { initial: AiSettingsView }) {
   const { t } = useTranslation();
+  const licensed = useFeature('ai-assistant');
   const client = useQueryClient();
   const [draft, setDraft] = useState<AiSettingsView & { apiKey?: string }>(initial);
 
@@ -44,6 +47,7 @@ function SettingsForm({ initial }: { initial: AiSettingsView }) {
         save.mutate();
       }}
     >
+      {!licensed && <ProNotice />}
       <p className="muted">{t('ai.help')}</p>
       <label className="check">
         <input type="checkbox" checked={draft.enabled} onChange={(e) => patch({ enabled: e.target.checked })} />

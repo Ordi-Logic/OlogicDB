@@ -25,7 +25,7 @@ test('application de bureau : installation, connexion SQLite, requêtes, redéma
       executablePath: executable,
       // Le bac à sable de Chromium refuse de démarrer sous le compte root des conteneurs.
       args: [`--user-data-dir=${path.join(home, 'profil')}`, '--lang=en-US', ...(process.getuid?.() === 0 ? ['--no-sandbox'] : [])],
-      env: { ...(process.env as Record<string, string>), HOME: home, USERPROFILE: home, OLOGICDB_DESKTOP_PORT: '3398' },
+      env: { ...(process.env as Record<string, string>), HOME: home, USERPROFILE: home, OLOGICDB_DESKTOP_PORT: '3398', OLOGICDB_LICENSING: 'off' },
     });
 
   let app = await launch();

@@ -6,6 +6,7 @@ import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { toResultSet } from '../encode';
 import { HttpError } from '../errors';
+import { requireFeature } from '../licensing/service';
 import { remote } from '../remote';
 import type { StoredConnection, StoredQuery, StoredUser } from '../store';
 import { canQuery } from './connections';
@@ -68,6 +69,7 @@ export function queryRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
   // Plan estimé : la requête n'est pas exécutée, mais elle atteint la base comme une saisie.
   app.post<Id>(`${BASE}/explain`, async (req, reply) => {
     const { user, connection } = await author(req);
+    await requireFeature(ctx, 'schema-tools');
     const { db, text } = querySchema.parse(req.body);
     const adapter = open(connection, { timeoutMs: TIMEOUT_MS, readOnly: user.role === 'reader' });
     if (!adapter.explain) throw new HttpError(400, 'unsupported_operation');

@@ -5,8 +5,9 @@ import type { FastifyInstance } from 'fastify';
 import { MongoClient } from 'mongodb';
 import { mongoToolsVersion } from '@ologicdb/drivers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { testLicense, testPublicKey } from '../../../test/license';
 import { buildApp } from '../src/app';
-import { createContext } from '../src/context';
+import { createContext, type AppContext } from '../src/context';
 import { createVault, loadKey } from '../src/crypto';
 import { loadEnv } from '../src/env';
 import { maskUri } from '../src/remote';
@@ -34,6 +35,7 @@ describe.runIf(IT)('API MongoDB', () => {
   const env = { ...loadEnv({ OLOGICDB_DATA_DIR: dataDir, OLOGICDB_MONGO_TOOLS: TOOLS }), webDir: '/absent' };
   const client = new MongoClient(URI);
   let app: FastifyInstance;
+  let ctx: AppContext;
   let admin = '';
 
   const call = async (method: 'GET' | 'POST' | 'PUT', url: string, payload?: object, cookie = admin) => {
@@ -45,8 +47,10 @@ describe.runIf(IT)('API MongoDB', () => {
   beforeAll(async () => {
     await client.db('ologic_api').dropDatabase();
     await client.db('ologic_api').collection('clients').insertOne({ n: 1 });
-    app = await buildApp(createContext(env, createVault(loadKey(dataDir)), null, 'jeton'));
+    ctx = createContext(env, createVault(loadKey(dataDir)), null, 'jeton', testPublicKey);
+    app = await buildApp(ctx);
     const setup = await call('POST', '/api/setup', { token: 'jeton', store: { type: 'sqlite' }, admin: { username: 'root', password: PASSWORD }, language: 'fr' }, '');
+    await ctx.repo().saveSetting('license', testLicense());
     admin = setup.cookie;
   });
   afterAll(async () => {

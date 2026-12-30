@@ -3,6 +3,7 @@ import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, BULK_OPS, CONVERT_TYPES, DE
 
 export * from './model';
 
+export const licenseKeySchema = z.object({ key: z.string().trim().min(1).max(4096) });
 export const usernameSchema = z.string().trim().min(3).max(64).regex(/^[\p{L}\p{N}._@-]+$/u);
 export const passwordSchema = z.string().min(10).max(200);
 export const loginSchema = z.object({ username: z.string().trim().min(1).max(200), password: z.string().min(1).max(200) });

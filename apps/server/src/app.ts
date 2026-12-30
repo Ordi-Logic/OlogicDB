@@ -7,6 +7,7 @@ import { ZodError } from 'zod';
 import { closeMongoClients } from '@ologicdb/drivers';
 import type { AppContext } from './context';
 import { HttpError } from './errors';
+import { licenseRoutes } from './routes/license';
 import { aiSettingsRoutes } from './routes/ai';
 import { authRoutes } from './routes/auth';
 import { authSettingsRoutes } from './routes/authSettings';
@@ -50,6 +51,7 @@ export async function buildApp(ctx: AppContext, options: { logger?: boolean | { 
   authSettingsRoutes(app, ctx);
   aiSettingsRoutes(app, ctx);
   userRoutes(app, ctx);
+  licenseRoutes(app, ctx);
   connectionRoutes(app, ctx);
 
   const hasWeb = existsSync(ctx.env.webDir);
