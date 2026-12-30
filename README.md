@@ -45,6 +45,8 @@ Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base 
 | Assistant IA | non | oui |
 | Mises à jour et support par courriel | — | 12 mois inclus |
 
+**Acheter Pro :** <https://www.ordilogic.ca>. Indiquez l'identifiant de votre installation, affiché dans Menu → Licence, pour recevoir la licence directement dans OlogicDB.
+
 Les versions publiées pendant les 12 mois restent Pro à vie ; une version plus récente repasse en Community tant que la licence n'est pas renouvelée.
 
 Un administrateur saisit la clé dans **Menu → Licence**. Elle est vérifiée sur place, **sans connexion à Internet**.
