@@ -199,6 +199,14 @@ Un groupe se désigne par son nom (`dba`) ou son DN complet.
 - Désactiver LDAP ou le SSO ferme immédiatement les sessions correspondantes.
 - Deux comptes ne peuvent pas porter le même identifiant. Un compte SSO dont le nom existe déjà (local ou LDAP) est refusé : supprimez ou renommez l'ancien côté source.
 
+## Licence
+
+Sans clé, OlogicDB est en édition Community. LDAP, SSO, le journal complet, la comparaison de structures, le diagramme, le plan d'exécution et l'assistant IA demandent une licence Pro (voir le [README](../README.md#éditions-et-licence)).
+
+Saisissez la clé dans **Menu → Licence** : elle est vérifiée sans connexion à Internet. Sur cette page figure aussi l'identifiant de l'installation, à fournir pour recevoir une licence en ligne.
+
+OlogicDB s'annonce à `https://licensing.ordilogic.ca` au démarrage puis chaque jour (détail des données dans le README). Le pare-feu peut bloquer cette adresse sans effet sur une licence saisie à la main, et `OLOGICDB_LICENSING=off` supprime l'envoi.
+
 ## Assistant IA (facultatif)
 
 1. Onglet **Assistant IA** : choisissez le fournisseur.
@@ -310,6 +318,7 @@ Mise à jour : sauvegardez, récupérez la nouvelle version, puis `docker compos
 | `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore` |
 | `OLOGICDB_SQL_TOOLS` | PATH | dossier de `pg_dump`, `pg_restore` et des clients MariaDB ou MySQL |
 | `OLOGICDB_SETUP_TOKEN` | aléatoire | jeton d'installation imposé |
+| `OLOGICDB_LICENSING` | activé | `off` : aucun envoi au service de licences |
 | `NODE_EXTRA_CA_CERTS` | aucun | autorité de certification privée (LDAPS, SSO) |
 
 ## Dépannage

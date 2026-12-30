@@ -8,6 +8,7 @@ import { HttpError } from '../errors';
 import { ldapAuthenticate } from '../identity/ldap';
 import { oidcFinish, oidcStart, type OidcFlow } from '../identity/oidc';
 import { provision } from '../identity/provision';
+import { hasFeature } from '../licensing/service';
 import { bindPassword, clientSecret, loadAuthSettings } from '../identity/settings';
 import { DuplicateError, type StoredUser } from '../store';
 
@@ -21,7 +22,7 @@ async function authenticate(ctx: AppContext, req: FastifyRequest, username: stri
   const existing = await ctx.repo().findUser(username);
   const settings = await loadAuthSettings(ctx);
   // Un nom de compte local n'est jamais envoyé à l'annuaire.
-  if (existing?.source === 'local' || !settings.ldap.enabled) {
+  if (existing?.source === 'local' || !settings.ldap.enabled || !(await hasFeature(ctx, 'external-auth'))) {
     return (await checkPassword(existing, password)) ? existing : null;
   }
   const identity = await ldapAuthenticate(settings.ldap, bindPassword(ctx, settings), username, password).catch((err: Error) => {
@@ -38,6 +39,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.get('/api/auth/providers', async (): Promise<AuthProviders> => {
     const { ldap, oidc } = await loadAuthSettings(ctx);
+    if (!(await hasFeature(ctx, 'external-auth'))) return { ldap: false, oidc: null };
     return { ldap: ldap.enabled, oidc: oidc.enabled ? { label: oidc.label } : null };
   });
 
@@ -62,7 +64,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.get(`${FLOW_PATH}/start`, browser, async (req, reply) => {
     const settings = await loadAuthSettings(ctx);
-    if (!settings.oidc.enabled) return reply.redirect('/');
+    if (!settings.oidc.enabled || !(await hasFeature(ctx, 'external-auth'))) return reply.redirect('/');
     try {
       const { url, flow } = await oidcStart(settings.oidc, clientSecret(ctx, settings));
       reply.setCookie(FLOW_COOKIE, ctx.vault.encrypt(JSON.stringify(flow), FLOW_COOKIE), {
@@ -82,7 +84,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     let name = '';
     try {
       const settings = await loadAuthSettings(ctx);
-      if (!settings.oidc.enabled || !sealed) throw new HttpError(400, 'sso_failed');
+      if (!settings.oidc.enabled || !sealed || !(await hasFeature(ctx, 'external-auth'))) throw new HttpError(400, 'sso_failed');
       const flow = JSON.parse(ctx.vault.decrypt(sealed, FLOW_COOKIE)) as OidcFlow;
       if (flow.expiresAt < Date.now()) throw new HttpError(400, 'sso_failed');
       const query = req.url.slice(req.url.indexOf('?'));

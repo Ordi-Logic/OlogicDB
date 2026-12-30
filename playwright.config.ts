@@ -12,8 +12,8 @@ export default defineConfig({
   outputDir: 'test-results/artifacts',
   use: { baseURL: 'http://127.0.0.1:3399', locale: 'fr-FR', viewport: { width: 1280, height: 800 } },
   webServer: {
-    command: 'npm start',
+    command: 'npx tsx test/e2e-server.ts',
     url: 'http://127.0.0.1:3399/api/status',
-    env: { PORT: '3399', OLOGICDB_DATA_DIR: dataDir, OLOGICDB_SETUP_TOKEN: 'jeton-e2e' },
+    env: { PORT: '3399', OLOGICDB_DATA_DIR: dataDir, OLOGICDB_SETUP_TOKEN: 'jeton-e2e', OLOGICDB_LICENSING: 'off' },
   },
 });

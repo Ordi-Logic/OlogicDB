@@ -17,6 +17,7 @@ import { SavedFilters, useSavedFilters } from './SavedFilters';
 import { ContextMenu, copyText, FieldDialog, type Change } from './FieldTools';
 import { FilterBar } from './FilterBar';
 import type { Json } from './format';
+import { useFeature } from '../../license';
 
 /** `copy` : document de départ d'une duplication. */
 type Editing = { index: number | null; copy?: string } | null;
@@ -59,6 +60,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
   const [importing, setImporting] = useState(false);
   const [bulk, setBulk] = useState<{ remove: boolean; selection: BulkTarget } | null>(null);
   const [explaining, setExplaining] = useState(false);
+  const schemaTools = useFeature('schema-tools');
   const [menu, setMenu] = useState<Menu>(null);
   /** Position du menu des autres actions, s'il est ouvert. */
   const [more, setMore] = useState<{ x: number; y: number } | null>(null);
@@ -301,7 +303,10 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
             </details>
           </>
         )}
-        <button onClick={() => setExplaining(true)}>{t('mongo.explain')}</button>
+        <button disabled={!schemaTools} title={schemaTools ? undefined : t('license.required')} onClick={() => setExplaining(true)}>
+          {!schemaTools && <Icon name="lock" />}
+          {t('mongo.explain')}
+        </button>
         <span className="spacer" />
         <ViewSwitch value={view} onChange={setView} />
         <button

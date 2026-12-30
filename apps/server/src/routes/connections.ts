@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createAdapter, type Adapter, type ConnectionConfig } from '@ologicdb/drivers';
 import { connectionSchema, type Connection, type ConnectionSummary } from '@ologicdb/shared';
 import { loadAiSettings } from '../ai/settings';
+import { hasFeature } from '../licensing/service';
 import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
@@ -113,7 +114,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   app.get('/api/connections', async (req) => {
     const user = await requireUser(ctx, req);
     const all = await ctx.repo().listConnections();
-    const { enabled } = await loadAiSettings(ctx);
+    const enabled = (await loadAiSettings(ctx)).enabled && (await hasFeature(ctx, 'ai-assistant'));
     const summary = (c: StoredConnection): ConnectionSummary => ({
       id: c.id, name: c.name, engine: c.engine, canQuery: canQuery(user, c), assistant: enabled && !!c.ai && canQuery(user, c),
     });

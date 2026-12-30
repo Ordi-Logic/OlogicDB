@@ -6,8 +6,9 @@ import { Client } from 'ldapts';
 import { MongoClient } from 'mongodb';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DIRECTORY_PASSWORD, LDAP, LDAPS_URL, OIDC, seedDirectory } from '../../../test/directory';
+import { testLicense, testPublicKey } from '../../../test/license';
 import { buildApp } from '../src/app';
-import { createContext } from '../src/context';
+import { createContext, type AppContext } from '../src/context';
 import { createVault, loadKey } from '../src/crypto';
 import { loadEnv } from '../src/env';
 import { memberOf, resolveRole } from '../src/identity/provision';
@@ -41,6 +42,7 @@ describe.runIf(IT).each(stores)('LDAP et SSO, configuration $type', (store) => {
   const dataDir = mkdtempSync(path.join(tmpdir(), 'ologicdb-identity-'));
   const env = { ...loadEnv({ OLOGICDB_DATA_DIR: dataDir }), webDir: '/absent' };
   let app: FastifyInstance;
+  let ctx: AppContext;
   let admin = '';
   // Une adresse par appel : la limite de tentatives ne doit pas fausser la suite.
   let address = 0;
@@ -72,9 +74,11 @@ describe.runIf(IT).each(stores)('LDAP et SSO, configuration $type', (store) => {
       await client.db(store.database).dropDatabase();
       await client.close();
     }
-    app = await buildApp(createContext(env, createVault(loadKey(dataDir)), null, 'jeton'));
+    ctx = createContext(env, createVault(loadKey(dataDir)), null, 'jeton', testPublicKey);
+    app = await buildApp(ctx);
     const setup = { token: 'jeton', store, admin: { username: 'root', password: PASSWORD }, language: 'fr' };
     admin = (await call('POST', '/api/setup', setup)).cookie;
+    await ctx.repo().saveSetting('license', testLicense());
   });
   afterAll(async () => {
     await app.close();

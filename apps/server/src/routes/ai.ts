@@ -7,6 +7,7 @@ import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { HttpError } from '../errors';
+import { requireFeature } from '../licensing/service';
 import { remote } from '../remote';
 import { canQuery } from './connections';
 import type { Connections } from './data';
@@ -28,7 +29,9 @@ export function aiSettingsRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.put('/api/ai-settings', async (req) => {
     const admin = await requireUser(ctx, req, 'admin');
-    const next = mergeAiSettings(ctx, req.body, await loadAiSettings(ctx));
+    const previous = await loadAiSettings(ctx);
+    const next = mergeAiSettings(ctx, req.body, previous);
+    if (next.enabled && !previous.enabled) await requireFeature(ctx, 'ai-assistant');
     await ctx.repo().saveSetting('ai', JSON.stringify(next));
     await audit(ctx, admin.username, 'settings', 'assistant', next.enabled ? `enabled: ${next.provider}, ${next.model}` : 'disabled');
     return toAiView(next);
@@ -37,6 +40,7 @@ export function aiSettingsRoutes(app: FastifyInstance, ctx: AppContext) {
   /** Essaie la saisie en cours, sans l'enregistrer. */
   app.post('/api/ai-settings/test', limited, async (req, reply) => {
     await requireUser(ctx, req, 'admin');
+    await requireFeature(ctx, 'ai-assistant');
     const next = mergeAiSettings(ctx, req.body, await loadAiSettings(ctx));
     if (!next.enabled) throw new HttpError(400, 'invalid_input', 'enabled');
     try {
@@ -54,6 +58,7 @@ export function assistantRoutes(app: FastifyInstance, ctx: AppContext, { authori
 
   async function prepare(req: FastifyRequest<Id>) {
     const user = await requireUser(ctx, req);
+    await requireFeature(ctx, 'ai-assistant');
     const connection = await authorized(req, user);
     if (!canQuery(user, connection)) throw new HttpError(403, 'query_forbidden');
     const settings = await loadAiSettings(ctx);

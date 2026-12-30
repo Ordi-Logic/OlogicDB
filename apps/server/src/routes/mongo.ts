@@ -21,6 +21,7 @@ import type { AppContext } from '../context';
 import { HttpError } from '../errors';
 import { detectFormat, parseImport } from '../importFile';
 import { createJobs } from '../jobs';
+import { requireFeature } from '../licensing/service';
 import { remote } from '../remote';
 import type { Connections } from './data';
 import { abortSignal } from './query';
@@ -437,6 +438,7 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
 
   app.post<Id>(`${BASE}/explain`, async (req) => {
     const { documents, rights } = await access(req, 60_000);
+    await requireFeature(ctx, 'schema-tools');
     const query = mongoExplainSchema.parse(req.body);
     return remote(() => documents.explain(ref(query), query, rights));
   });

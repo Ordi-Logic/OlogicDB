@@ -7,6 +7,8 @@ const PATHS = {
   assistant: 'M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2zM19 3v4M17 5h4',
   audit: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h4',
   account: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0',
+  license: 'M4 4h16v12H4zM8 8h8M8 12h5M14 16v5l3-2 3 2v-5',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
   logout: 'M10 4H5v16h5M15 8l4 4-4 4M19 12H9',
   plus: 'M12 5v14M5 12h14',
   more: 'M12 4a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12 18a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',

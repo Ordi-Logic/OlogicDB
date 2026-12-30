@@ -16,6 +16,9 @@ export interface Env {
   mongoTools?: string;
   /** Dossier de pg_dump, mariadb-dump et des clients ; sinon, ceux du PATH. */
   sqlTools?: string;
+  /** Envois à OlogicLicensing ; `OLOGICDB_LICENSING=off` les coupe. */
+  checkin: boolean;
+  installType: 'docker' | 'standalone' | 'desktop';
 }
 
 export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
@@ -31,5 +34,7 @@ export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
     webDir: path.join(ROOT, 'apps/web/dist'),
     mongoTools: vars.OLOGICDB_MONGO_TOOLS || undefined,
     sqlTools: vars.OLOGICDB_SQL_TOOLS || undefined,
+    checkin: vars.OLOGICDB_LICENSING !== 'off',
+    installType: vars.OLOGICDB_INSTALL_TYPE === 'docker' ? 'docker' : 'standalone',
   };
 }

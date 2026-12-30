@@ -4,6 +4,7 @@ import { audit } from '../audit';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { HttpError } from '../errors';
+import { requireFeature } from '../licensing/service';
 import { remote } from '../remote';
 import type { Connections } from './data';
 
@@ -52,6 +53,7 @@ export function sqlServerRoutes(app: FastifyInstance, ctx: AppContext, { authori
   // Lecture de la structure : ouverte à tous ceux qui ont la connexion.
   app.get<Id>(`${BASE}/diagram`, async (req) => {
     const user = await requireUser(ctx, req);
+    await requireFeature(ctx, 'schema-tools');
     const adapter = open(await authorized(req, user), { timeoutMs: 60_000 });
     const { db } = z.object({ db: z.string().min(1) }).parse(req.query);
     if (!adapter.schema) throw new HttpError(400, 'unsupported_operation');

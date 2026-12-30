@@ -13,7 +13,7 @@ export interface Ready {
 /** Fixe d'un lancement à l'autre : l'adresse sert au retour du SSO et aux réglages de l'interface. */
 const PORT = 3301;
 
-const env = { ...loadEnv(), webDir: path.join(path.dirname(fileURLToPath(import.meta.url)), 'web') };
+const env = { ...loadEnv(), installType: 'desktop' as const, webDir: path.join(path.dirname(fileURLToPath(import.meta.url)), 'web') };
 const start = (port: number) => startServer(env, { host: '127.0.0.1', port, logger: { level: 'warn' } });
 
 const { app, setupToken } = await start(Number(process.env.OLOGICDB_DESKTOP_PORT ?? PORT)).catch((err: NodeJS.ErrnoException) => {

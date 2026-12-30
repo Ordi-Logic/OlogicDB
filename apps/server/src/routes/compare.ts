@@ -5,6 +5,7 @@ import { compareSchemas, type Engine, type SchemaComparison } from '@ologicdb/sh
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
 import { HttpError } from '../errors';
+import { requireFeature } from '../licensing/service';
 import { remote } from '../remote';
 import type { Connections } from './data';
 
@@ -17,6 +18,7 @@ const family = (engine: Engine) => (engine === 'mariadb' ? 'mysql' : engine);
 export function compareRoutes(app: FastifyInstance, ctx: AppContext, { connection, open }: Connections) {
   app.get('/api/compare', async (req): Promise<SchemaComparison> => {
     const user = await requireUser(ctx, req);
+    await requireFeature(ctx, 'schema-tools');
     const query = compareSchema.parse(req.query);
     const sides = await Promise.all([query.source, query.target].map((id) => connection(id, user)));
     const [from, to] = sides.map((c) => open(c, { timeoutMs: 60_000 }));

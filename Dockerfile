@@ -19,8 +19,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends libgssapi-krb5-
  && apt-get purge -y --auto-remove curl && rm -rf /var/lib/apt/lists/*
 COPY --from=mongo /usr/bin/mongodump /usr/bin/mongorestore /usr/local/bin/
 WORKDIR /app
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=3300 OLOGICDB_DATA_DIR=/data
-COPY --from=build /app/package.json ./
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=3300 OLOGICDB_DATA_DIR=/data OLOGICDB_INSTALL_TYPE=docker
+COPY --from=build /app/package.json /app/LICENSE ./
 COPY --from=build /app/node_modules node_modules
 COPY --from=build /app/apps/server/package.json apps/server/
 COPY --from=build /app/apps/server/dist apps/server/dist

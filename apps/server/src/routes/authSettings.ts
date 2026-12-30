@@ -6,6 +6,7 @@ import type { AppContext } from '../context';
 import { HttpError } from '../errors';
 import { ldapTest } from '../identity/ldap';
 import { discover } from '../identity/oidc';
+import { requireFeature } from '../licensing/service';
 import { bindPassword, clientSecret, loadAuthSettings, mergeAuthSettings, toView } from '../identity/settings';
 
 export function authSettingsRoutes(app: FastifyInstance, ctx: AppContext) {
@@ -16,7 +17,10 @@ export function authSettingsRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.put('/api/auth-settings', async (req) => {
     const admin = await requireUser(ctx, req, 'admin');
-    const next = mergeAuthSettings(ctx, req.body, await loadAuthSettings(ctx));
+    const previous = await loadAuthSettings(ctx);
+    const next = mergeAuthSettings(ctx, req.body, previous);
+    // Sans licence, on peut encore désactiver ou corriger, pas activer.
+    if ((next.ldap.enabled && !previous.ldap.enabled) || (next.oidc.enabled && !previous.oidc.enabled)) await requireFeature(ctx, 'external-auth');
     await ctx.repo().saveSetting('auth', JSON.stringify(next));
 
     // Désactiver un fournisseur coupe aussitôt les sessions qu'il avait ouvertes.
@@ -31,6 +35,7 @@ export function authSettingsRoutes(app: FastifyInstance, ctx: AppContext) {
   /** Essaie la saisie en cours, sans l'enregistrer. */
   app.post('/api/auth-settings/test', async (req) => {
     await requireUser(ctx, req, 'admin');
+    await requireFeature(ctx, 'external-auth');
     const { provider, username, settings } = z
       .object({ provider: z.enum(['ldap', 'oidc']), username: z.string().trim().max(200).default(''), settings: z.unknown() })
       .parse(req.body);
