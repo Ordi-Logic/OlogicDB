@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
 import { environment, exit, journal, RESTORE_TIMEOUT_MS, toolOutput } from './process';
+import { sqliteSession } from './sqliteSession';
 import { DataError, TIMEOUT_MS, type BackupAccess, type ConnectionConfig } from './types';
 
 /*
@@ -198,15 +199,14 @@ export function sqliteBackup(config: ConnectionConfig): BackupAccess {
       }
     },
     async restore(_database, file) {
-      let source: Database.Database | undefined;
-      try {
-        source = new Database(file, { readonly: true, fileMustExist: true });
-        const [check] = source.pragma('integrity_check') as { integrity_check: string }[];
-        if (check?.integrity_check !== 'ok') throw new DataError('invalid_archive', check?.integrity_check);
-      } catch (err) {
-        source?.close();
-        throw err instanceof DataError ? err : new DataError('invalid_archive', (err as Error).message);
-      }
+      // La vérification parcourt tout le fichier : hors du serveur, comme les requêtes.
+      const check = await sqliteSession({ file, readonly: true, timeoutMs: RESTORE_TIMEOUT_MS }, async (exec) =>
+        String((await exec('pragma integrity_check')).rows[0]?.integrity_check),
+      ).catch((err: Error) => {
+        throw new DataError('invalid_archive', err.message);
+      });
+      if (check !== 'ok') throw new DataError('invalid_archive', check);
+      const source = new Database(file, { readonly: true, fileMustExist: true });
       await source.backup(config.file).finally(() => source.close());
     },
   };
