@@ -312,7 +312,9 @@ export function oracle(config: ConnectionConfig): Adapter {
   /** Les vues d'administration ne sont pas ouvertes à tous les comptes. */
   const permitted = <T>(found: Promise<T>): Promise<T | null> => found.catch(() => null);
 
-  const source = { dialect, session, transaction, describe: describeWith };
+  const interruptible = <T>(database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
+    open(database, (c) => cancellable(signal, () => c.break(), () => fn(executor(c, false))));
+  const source = { dialect, session, transaction, describe: describeWith, interruptible };
 
   const admin = sqlAdmin({
     engine: 'oracle',

@@ -3,6 +3,7 @@ import { buildApp } from './app';
 import { createContext } from './context';
 import { createVault, loadKey } from './crypto';
 import type { Env } from './env';
+import { removeLeftovers } from './leftovers';
 import { createCheckin, type CheckinOptions } from './licensing/checkin';
 import { openStore, readBootstrap } from './store';
 
@@ -18,6 +19,7 @@ interface Options {
 
 /** Démarre le serveur ; `setupToken` est non nul tant que l'application n'est pas installée. */
 export async function startServer(env: Env, { host, port, logger, token, license }: Options) {
+  const startedAt = Date.now();
   const vault = createVault(loadKey(env.dataDir, env.secret));
   const choice = readBootstrap(env.dataDir, vault);
   const store = choice ? await openStore(env.dataDir, choice) : null;
@@ -33,6 +35,8 @@ export async function startServer(env: Env, { host, port, logger, token, license
     await app.close();
     throw err;
   }
+  // Une fois le port obtenu : un second lancement, refusé, ne touche à rien.
+  await removeLeftovers(env.dataDir, startedAt).catch((err: Error) => app.log.warn(err, 'leftovers'));
   ctx.checkin?.start();
   return { app, setupToken };
 }

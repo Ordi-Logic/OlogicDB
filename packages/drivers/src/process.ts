@@ -11,6 +11,8 @@ export const environment = (extra: Record<string, string> = {}): NodeJS.ProcessE
   ...extra,
 });
 
+export const RESTORE_TIMEOUT_MS = 30 * 60_000;
+
 /** Fin du journal d'un outil, sans identifiants. */
 export function journal(child: ChildProcess) {
   let text = '';

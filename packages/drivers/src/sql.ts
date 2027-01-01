@@ -35,6 +35,8 @@ export interface Dialect {
 export interface Sql {
   dialect: Dialect;
   session<T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T>;
+  /** Comme une session en lecture, dont la requête en cours est tuée quand `signal` s'interrompt. */
+  interruptible?<T>(database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>): Promise<T>;
   /** Plusieurs écritures validées ensemble ou pas du tout. */
   transaction<T>(database: string, fn: (exec: Exec) => Promise<T>): Promise<T>;
   /** Enveloppe un INSERT d'import (MSSQL : colonnes d'identité). */
@@ -62,7 +64,7 @@ export function clause(d: Dialect, expression: string, op: FilterOp, value = '',
   return `${expression} ${{ eq: '=', neq: '<>', lt: '<', lte: '<=', gt: '>', gte: '>=' }[op]} ${bind(value)}`;
 }
 
-export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
+export function sqlData({ dialect: d, session, transaction, describe }: Sql): DataAccess {
   /** Seuls les noms de colonnes connus du catalogue entrent dans le SQL. */
   function known(description: ObjectDescription, name: string): Column {
     const column = description.columns.find((c) => c.name === name);
@@ -91,8 +93,11 @@ export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
     });
   }
 
+  /** À appeler dans une transaction : lever annule l'écriture. */
   async function exactlyOne(exec: Exec, sql: string, params: Param[]) {
-    if ((await exec(sql, params)).affected !== 1) throw new DataError('row_not_found');
+    const { affected } = await exec(sql, params);
+    // Plusieurs lignes : la clé n'est pas unique (héritage de tables PostgreSQL, par exemple).
+    if (affected !== 1) throw new DataError(affected ? 'not_editable' : 'row_not_found');
   }
 
   return {
@@ -152,7 +157,7 @@ export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
       }),
 
     update: (ref, { key, values = {} }) =>
-      session(ref.database, true, async (exec) => {
+      transaction(ref.database, async (exec) => {
         const description = await describe(exec, ref);
         const entries = writable(description, values);
         const params: Param[] = entries.map((e) => e[1]);
@@ -162,7 +167,7 @@ export function sqlData({ dialect: d, session, describe }: Sql): DataAccess {
       }),
 
     remove: (ref, key) =>
-      session(ref.database, true, async (exec) => {
+      transaction(ref.database, async (exec) => {
         const params: Param[] = [];
         const clause = whereKey(await describe(exec, ref), key, params);
         await exactlyOne(exec, `delete from ${d.table(ref)}${clause}`, params);

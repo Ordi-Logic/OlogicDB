@@ -37,7 +37,14 @@ export function sqlBackupRoutes(app: FastifyInstance, ctx: AppContext, { authori
   const versions = new Map<ToolEngine, Promise<string | null>>();
   const version = (engine: ToolEngine) => {
     let found = versions.get(engine);
-    if (!found) versions.set(engine, (found = sqlToolsVersion(engine, ctx.env.sqlTools)));
+    // Des outils absents sont recherchés de nouveau : ils peuvent être installés sans redémarrer.
+    if (!found) {
+      found = sqlToolsVersion(engine, ctx.env.sqlTools).then((v) => {
+        if (!v) versions.delete(engine);
+        return v;
+      });
+      versions.set(engine, found);
+    }
     return found;
   };
 

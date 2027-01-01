@@ -130,23 +130,43 @@ export function postgres(config: ConnectionConfig): Adapter {
     return client;
   };
 
-  async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
+  async function withClient<T>(database: string, fn: (client: pg.Client) => Promise<T>): Promise<T> {
     const client = await connect(database);
     try {
-      return await fn(async (sql, params = []) => {
-        const result = await client.query(sql, params);
-        return { rows: result.rows, affected: result.rowCount ?? 0 };
-      });
+      return await fn(client);
     } finally {
       await client.end().catch(() => {});
     }
   }
 
+  /** La requête en cours est interrompue par une seconde connexion quand `signal` s'interrompt. */
+  function interruptibleClient<T>(database: string, signal: AbortSignal | undefined, fn: (client: pg.Client) => Promise<T>): Promise<T> {
+    return withClient(database, async (client) => {
+      const [backend] = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows;
+      const cancel = async () => {
+        const other = await connect(database);
+        await other.query('select pg_cancel_backend($1)', [backend!.pid]).finally(() => other.end());
+      };
+      return cancellable(signal, cancel, () => fn(client));
+    });
+  }
+
+  const executor = (client: pg.Client): Exec => async (sql, params = []) => {
+    const result = await client.query(sql, params);
+    return { rows: result.rows, affected: result.rowCount ?? 0 };
+  };
+
+  const session = <T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>) => withClient(database, (client) => fn(executor(client)));
+
   function run<T>(database: string, fn: (q: <R>(sql: string, params?: Param[]) => Promise<R[]>) => Promise<T>) {
     return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
-  const sql = { dialect, session, transaction: inTransaction(session), describe: describeWith };
+  const sql = {
+    dialect, session, transaction: inTransaction(session), describe: describeWith,
+    interruptible: <T>(database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
+      interruptibleClient(database, signal, (client) => fn(executor(client))),
+  };
 
   const admin = sqlAdmin({
     engine: 'postgres',
@@ -172,19 +192,7 @@ export function postgres(config: ConnectionConfig): Adapter {
         )).map((r) => ({ username: r.n, details: [r.s && 'superuser', r.c && 'createdb'].filter(Boolean).join(', ') })),
       ),
 
-    async runQuery(database, text, { maxRows, signal }) {
-      const client = await connect(database);
-      try {
-        const [backend] = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows;
-        const cancel = async () => {
-          const other = await connect(database);
-          await other.query('select pg_cancel_backend($1)', [backend!.pid]).finally(() => other.end());
-        };
-        return await cancellable(signal, cancel, () => execute(client, text, maxRows));
-      } finally {
-        await client.end().catch(() => {});
-      }
-    },
+    runQuery: (database, text, { maxRows, signal }) => interruptibleClient(database, signal, (client) => execute(client, text, maxRows)),
 
     backup: postgresBackup(config, () =>
       run('', async (q) => Math.floor(Number((await q<{ v: string }>("select current_setting('server_version_num') v"))[0]!.v) / 10_000)),
@@ -192,21 +200,13 @@ export function postgres(config: ConnectionConfig): Adapter {
 
     async explain(database, text, signal) {
       const statement = explainable(text);
-      const client = await connect(database);
-      try {
-        const [backend] = (await client.query<{ pid: number }>('select pg_backend_pid() as pid')).rows;
-        const cancel = async () => {
-          const other = await connect(database);
-          await other.query('select pg_cancel_backend($1)', [backend!.pid]).finally(() => other.end());
-        };
+      return interruptibleClient(database, signal, async (client) => {
         // Protocole étendu : le serveur refuse alors plusieurs instructions.
         const query = { text: `explain (format json) ${statement}`, queryMode: 'extended' } as pg.QueryConfig;
-        const { rows } = await cancellable(signal, cancel, () => client.query<{ 'QUERY PLAN': { Plan: Record<string, unknown> }[] }>(query));
+        const { rows } = await client.query<{ 'QUERY PLAN': { Plan: Record<string, unknown> }[] }>(query);
         const plans = rows[0]!['QUERY PLAN'];
         return { nodes: plans.map((p) => postgresPlan(p.Plan)), raw: JSON.stringify(plans, null, 2) };
-      } finally {
-        await client.end().catch(() => {});
-      }
+      });
     },
 
     server: {
