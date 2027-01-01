@@ -1,7 +1,7 @@
-import Database from 'better-sqlite3';
 import { sqlBuilder } from './builder';
 import { queryTimeout, toTables } from './run';
 import { runSqlite } from './sqliteRun';
+import { sqliteSession } from './sqliteSession';
 import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { sqlAdmin } from './adminSql';
 import { explainable, sqlitePlan } from './plan';
@@ -69,27 +69,17 @@ async function describeWith(exec: Exec, { name }: ObjectRef): Promise<ObjectDesc
 }
 
 export function sqlite(config: ConnectionConfig): Adapter {
-  async function session<T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
-    const db = new Database(config.file, { readonly: !write || !!config.readOnly, fileMustExist: true });
-    try {
-      return await fn(async (sql, params = []) => {
-        const statement = db.prepare(sql).safeIntegers(true);
-        // SQLite ne connaît pas le type booléen.
-        const bound = params.map((p) => (typeof p === 'boolean' ? Number(p) : p));
-        return statement.reader
-          ? { rows: statement.all(...bound) as Record<string, unknown>[], affected: 0 }
-          : { rows: [], affected: statement.run(...bound).changes };
-      });
-    } finally {
-      db.close();
-    }
-  }
+  const target = (write: boolean, signal?: AbortSignal) => ({
+    file: config.file, readonly: !write || !!config.readOnly, timeoutMs: queryTimeout(config), signal,
+  });
+  const session = <T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => sqliteSession(target(write), fn);
+  const interruptible = <T>(_database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) => sqliteSession(target(false, signal), fn);
 
   function run<T>(fn: (q: <R>(sql: string) => Promise<R[]>) => Promise<T>) {
     return session('main', false, (exec) => fn(async <R>(sql: string) => (await exec(sql)).rows as R[]));
   }
 
-  const source = { dialect, session, transaction: inTransaction(session), describe: describeWith };
+  const source = { dialect, session, interruptible, transaction: inTransaction(session), describe: describeWith };
 
   const admin = sqlAdmin({
     engine: 'sqlite',

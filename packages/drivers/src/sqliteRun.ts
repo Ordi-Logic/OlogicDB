@@ -49,16 +49,19 @@ interface Job {
 }
 type Output = Omit<RawSet, 'rows'> & { rows: (RawValue | { b: string })[][]; error?: string };
 
+/**
+ * Environnement vide : la clé maître d'OlogicDB n'a rien à faire dans un processus de requête.
+ * Sous Electron, l'exécutable est l'application : sans cette variable, il en ouvrirait une seconde.
+ */
+export const childEnvironment = (): NodeJS.ProcessEnv => (process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {});
+
 export async function runSqlite(job: Job, timeoutMs: number, signal?: AbortSignal): Promise<RawSet[]> {
   assertAllowed(job.sql);
   if (signal?.aborted) throw new DataError('cancelled');
   const driver = createRequire(import.meta.url).resolve('better-sqlite3');
 
   const output = await new Promise<Output>((resolve, reject) => {
-    // Environnement vide : la clé maître d'OlogicDB n'a rien à faire dans ce processus.
-    // Sous Electron, l'exécutable est l'application : sans cette variable, il en ouvrirait une seconde.
-    const env: NodeJS.ProcessEnv = process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {};
-    const child = spawn(process.execPath, ['-e', CHILD], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['-e', CHILD], { env: childEnvironment(), stdio: ['pipe', 'pipe', 'pipe'] });
     const out: Buffer[] = [];
     let errors = '';
     let timedOut = false;
