@@ -11,8 +11,8 @@ function resultType(column: Column | null, aggregate?: string): string {
   return column!.type;
 }
 
-export function sqlBuild({ dialect: d, session, describe }: Sql, database: string, spec: BuilderSpec, signal?: AbortSignal) {
-  return session(database, false, async (exec: Exec) => {
+export function sqlBuild({ dialect: d, session, interruptible, describe }: Sql, database: string, spec: BuilderSpec, signal?: AbortSignal) {
+  const build = async (exec: Exec) => {
     const tables = [spec.from, ...spec.joins.map((j) => j.table)];
     const described: ObjectDescription[] = [];
     for (const t of tables) described.push(await describe(exec, { database, schema: t.schema, name: t.name }));
@@ -65,6 +65,8 @@ export function sqlBuild({ dialect: d, session, describe }: Sql, database: strin
       (value) => d.param(params.push(value)),
       items.map((i, n) => `${d.select?.(i.expression, i.type) ?? i.expression} as ${d.quote(`_o${n}`)}`),
     );
+    // Entre deux requêtes, rien n'est à tuer : la suivante ne doit pas partir.
+    if (signal?.aborted) throw new DataError('cancelled');
     const { rows } = await exec(sql, params);
     const set: RawSet = {
       columns: items.map((i) => i.name),
@@ -79,9 +81,9 @@ export function sqlBuild({ dialect: d, session, describe }: Sql, database: strin
     };
     const literal = d.literal ?? ((v: string) => `'${v.replaceAll("'", "''")}'`);
     const text = statement(literal, items.map((i) => `${i.expression} as ${d.quote(i.name)}`));
-    signal?.throwIfAborted();
     return { text, set };
-  });
+  };
+  return signal && interruptible ? interruptible(database, signal, build) : session(database, false, build);
 }
 
 export const sqlBuilder = (sql: Sql): Pick<QueryAccess, 'build'> => ({

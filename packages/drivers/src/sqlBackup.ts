@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { environment, exit, journal, toolOutput } from './process';
+import { environment, exit, journal, RESTORE_TIMEOUT_MS, toolOutput } from './process';
 import { DataError, TIMEOUT_MS, type BackupAccess, type ConnectionConfig } from './types';
 
 /*
@@ -16,8 +16,6 @@ import { DataError, TIMEOUT_MS, type BackupAccess, type ConnectionConfig } from 
  */
 
 export type ToolEngine = 'postgres' | 'mysql' | 'mariadb';
-
-const RESTORE_TIMEOUT_MS = 30 * 60_000;
 
 /** Les noms possibles de chaque outil, le premier trouvé l'emporte. */
 const NAMES = {

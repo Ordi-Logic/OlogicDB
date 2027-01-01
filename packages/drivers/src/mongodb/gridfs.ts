@@ -17,7 +17,9 @@ const idOf = (key: Values) => (parseKey(key)._id as { $eq: ObjectId }).$eq;
 /** Supprimer un document de `X.files` supprime aussi ses morceaux de `X.chunks`. */
 export async function removeChunks(db: Db, name: string, ids: unknown[]): Promise<void> {
   if (!name.endsWith('.files') || !ids.length) return;
-  await db.collection(`${name.slice(0, -6)}.chunks`).deleteMany({ files_id: { $in: ids } });
+  // Un fichier resté en place (modifié entre-temps) garde son contenu.
+  const kept = await db.collection(name).find({ _id: { $in: ids as ObjectId[] } }, { projection: { _id: 1 }, promoteValues: false }).toArray();
+  await db.collection(`${name.slice(0, -6)}.chunks`).deleteMany({ files_id: { $in: ids, $nin: kept.map((file) => file._id) } });
 }
 
 type Gridfs = Pick<DocumentAccess, 'files' | 'upload' | 'download' | 'updateFile' | 'removeFiles' | 'orphans'>;

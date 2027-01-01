@@ -171,14 +171,17 @@ export function mssql(config: ConnectionConfig): Adapter {
     return pool;
   };
 
-  async function session<T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>): Promise<T> {
+  async function withPool<T>(database: string, fn: (pool: sql.ConnectionPool) => Promise<T>): Promise<T> {
     const pool = await connect(database);
     try {
-      return await fn(executor(() => pool.request()));
+      return await fn(pool);
     } finally {
       await pool.close().catch(() => {});
     }
   }
+
+  const session = <T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>) =>
+    withPool(database, (pool) => fn(executor(() => pool.request())));
 
   function executor(request: () => sql.Request): Exec {
     return async (text, params = []) => {
@@ -233,7 +236,15 @@ export function mssql(config: ConnectionConfig): Adapter {
     // Dans le même lot : le réglage ne survivrait pas à l'instruction paramétrée.
     return (insert) => `set identity_insert ${table} on; ${insert}; set identity_insert ${table} off`;
   };
-  const source = { dialect, session, transaction, describe: describeWith, importWrapper };
+  /** La requête en cours est annulée quand `signal` s'interrompt. */
+  const interruptible = <T>(database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) => {
+    let current: sql.Request | undefined;
+    return withPool(database, (pool) => {
+      const exec = executor(() => (current = pool.request()));
+      return cancellable(signal, () => current?.cancel(), () => fn(exec));
+    });
+  };
+  const source = { dialect, session, transaction, describe: describeWith, importWrapper, interruptible };
 
   const admin = sqlAdmin({
     engine: 'mssql',

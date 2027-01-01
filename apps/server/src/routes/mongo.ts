@@ -255,7 +255,12 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
 
   // Sauvegarde et restauration : seulement quand les outils officiels sont installés.
   let tools: Promise<string | null> | undefined;
-  const toolsVersion = () => (tools ??= mongoToolsVersion(ctx.env.mongoTools));
+  // Des outils absents sont recherchés de nouveau : ils peuvent être installés sans redémarrer.
+  const toolsVersion = () =>
+    (tools ??= mongoToolsVersion(ctx.env.mongoTools).then((found) => {
+      if (!found) tools = undefined;
+      return found;
+    }));
   async function requireTools(database: string) {
     // Elles contiennent les comptes et l'état du serveur.
     if (SYSTEM_DATABASES.includes(database)) throw new HttpError(403, 'forbidden_statement', database);

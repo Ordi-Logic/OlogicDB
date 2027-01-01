@@ -162,27 +162,45 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     return conn;
   };
 
-  async function session<T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>, raw = false): Promise<T> {
-    const conn = await connect();
-    try {
-      // En mode non strict, le serveur tronquerait silencieusement une valeur invalide.
-      if (write) await conn.query("set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')");
-      return await fn(async (sql, params = []) => {
-        const [result] = await conn.query({
-          sql,
-          values: params,
-          timeout,
-          // Les colonnes de la grille sont aliasées _oN ; le catalogue garde les types natifs.
-          ...(raw ? { typeCast: (field: mysql.TypeCastField, next: () => unknown) => (field.name.startsWith('_o') ? field.buffer() : next()) } : {}),
-        });
-        return Array.isArray(result)
-          ? { rows: result as Record<string, unknown>[], affected: 0 }
-          : { rows: [], affected: result.affectedRows };
+  function executor(conn: mysql.Connection, raw: boolean): Exec {
+    return async (sql, params = []) => {
+      const [result] = await conn.query({
+        sql,
+        values: params,
+        timeout,
+        // Les colonnes de la grille sont aliasées _oN ; le catalogue garde les types natifs.
+        ...(raw ? { typeCast: (field: mysql.TypeCastField, next: () => unknown) => (field.name.startsWith('_o') ? field.buffer() : next()) } : {}),
       });
+      return Array.isArray(result)
+        ? { rows: result as Record<string, unknown>[], affected: 0 }
+        : { rows: [], affected: result.affectedRows };
+    };
+  }
+
+  async function withConnection<T>(database: string | undefined, fn: (conn: mysql.Connection) => Promise<T>): Promise<T> {
+    const conn = await connect(database);
+    try {
+      return await fn(conn);
     } finally {
       await conn.end().catch(() => conn.destroy());
     }
   }
+
+  /** La requête en cours est tuée par une seconde connexion quand `signal` s'interrompt. */
+  function killable<T>(conn: mysql.Connection, signal: AbortSignal | undefined, run: () => Promise<T>) {
+    const cancel = async () => {
+      const other = await connect();
+      await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
+    };
+    return cancellable(signal, cancel, run);
+  }
+
+  const session = <T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>, raw = false) =>
+    withConnection(undefined, async (conn) => {
+      // En mode non strict, le serveur tronquerait silencieusement une valeur invalide.
+      if (write) await conn.query("set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')");
+      return fn(executor(conn, raw));
+    });
 
   function run<T>(fn: (q: <R>(sql: string, params?: Param[]) => Promise<R[]>) => Promise<T>) {
     return session('', false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
@@ -197,7 +215,11 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
   }
 
   const rawSession = <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => session(database, write, fn, true);
-  const sql = { dialect, describe, session: rawSession, transaction: inTransaction(rawSession) };
+  const sql = {
+    dialect, describe, session: rawSession, transaction: inTransaction(rawSession),
+    interruptible: <T>(_database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
+      withConnection(undefined, (conn) => killable(conn, signal, () => fn(executor(conn, true)))),
+  };
 
   const admin = sqlAdmin({
     engine: config.engine === 'mariadb' ? 'mariadb' : 'mysql',
@@ -228,42 +250,27 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
         )).map((r) => ({ username: String(r.u), host: String(r.h), details: '' })),
       ),
 
-    async runQuery(database, text, { maxRows, signal }) {
-      const conn = await connect(database);
-      try {
-        const cancel = async () => {
-          const other = await connect();
-          await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
-        };
+    runQuery: (database, text, { maxRows, signal }) =>
+      withConnection(database, async (conn) => {
         // Le délai du pilote ne s'applique pas aux requêtes en flux : on tue la requête nous-mêmes.
         const deadline = AbortSignal.timeout(timeout);
         const stop = signal ? AbortSignal.any([signal, deadline]) : deadline;
-        return await cancellable(stop, cancel, () => execute(conn, text, maxRows)).catch((err) => {
+        return killable(conn, stop, () => execute(conn, text, maxRows)).catch((err) => {
           if (deadline.aborted) throw new Error(`Query timeout (${timeout / 1000} s)`);
           throw err;
         });
-      } finally {
-        await conn.end().catch(() => conn.destroy());
-      }
-    },
+      }),
 
     backup: mysqlBackup(config),
 
     async explain(database, text, signal) {
       const statement = explainable(text);
       // Une seule instruction par requête : le pilote n'active pas `multipleStatements`.
-      const conn = await connect(database);
-      try {
-        const cancel = async () => {
-          const other = await connect();
-          await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
-        };
-        const [rows] = await cancellable(signal, cancel, () => conn.query({ sql: `explain format=json ${statement}`, timeout }));
+      return withConnection(database, async (conn) => {
+        const [rows] = await killable(conn, signal, () => conn.query({ sql: `explain format=json ${statement}`, timeout }));
         const raw = String(Object.values((rows as Record<string, unknown>[])[0]!)[0]);
         return { nodes: mysqlPlan(JSON.parse(raw)), raw };
-      } finally {
-        await conn.end().catch(() => conn.destroy());
-      }
+      });
     },
 
     server: {

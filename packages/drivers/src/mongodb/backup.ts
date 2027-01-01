@@ -6,7 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
 import { BSON } from 'mongodb';
-import { environment, exit, journal, toolOutput } from '../process';
+import { environment, exit, journal, RESTORE_TIMEOUT_MS, toolOutput } from '../process';
 import { DataError, type ConnectionConfig, type DocumentAccess } from '../types';
 import { target, type Run } from './client';
 
@@ -135,7 +135,7 @@ export function mongoBackup(run: Run, config: ConnectionConfig): Backup {
           `--nsInclude=${literal(from)}.*`,
           ...(from === database ? [] : [`--nsFrom=${literal(from)}.*`, `--nsTo=${literal(database)}.*`]),
           ...(replace ? ['--drop'] : []),
-        ], { env: environment(), stdio: ['ignore', 'ignore', 'pipe'] });
+        ], { env: environment(), stdio: ['ignore', 'ignore', 'pipe'], timeout: RESTORE_TIMEOUT_MS });
         const log = journal(child);
         const code = await exit(child);
         if (code !== 0) throw new DataError('tool_failed', log.error());
