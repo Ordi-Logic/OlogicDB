@@ -127,6 +127,9 @@ const rawTypes = {
   },
 } as pg.CustomTypesConfig;
 
+/** Connexions ouvertes de front : assez pour ne pas attendre, loin de `max_connections`. */
+const PARALLEL = 5;
+
 export function postgres(config: ConnectionConfig): Adapter {
   const connect = async (database: string) => {
     const client = new pg.Client({
@@ -254,9 +257,8 @@ export function postgres(config: ConnectionConfig): Adapter {
                from pg_database where not datistemplate and datallowconn order by 1`,
           ),
         );
-        const result = [];
-        for (const [i, d] of found.entries()) {
-          // Le catalogue des tables est propre à chaque base : une connexion par base.
+        // Le catalogue des tables est propre à chaque base : une connexion par base, quelques-unes à la fois.
+        const describe = async (d: (typeof found)[number], i: number) => {
           const tables = i < TABLE_COUNT_MAX
             ? await run(d.n, (q) =>
                 q<{ n: string }>(
@@ -265,7 +267,11 @@ export function postgres(config: ConnectionConfig): Adapter {
                 ),
               ).then((r) => Number(r[0]!.n), () => null)
             : null;
-          result.push({ name: d.n, size: numberOrNull(d.size), tables, system: d.n === 'postgres' });
+          return { name: d.n, size: numberOrNull(d.size), tables, system: d.n === 'postgres' };
+        };
+        const result = [];
+        for (let i = 0; i < found.length; i += PARALLEL) {
+          result.push(...(await Promise.all(found.slice(i, i + PARALLEL).map((d, n) => describe(d, i + n)))));
         }
         return result;
       },
