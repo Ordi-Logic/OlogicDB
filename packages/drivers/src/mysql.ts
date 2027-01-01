@@ -9,7 +9,7 @@ import { drainServer, reuse } from './pool';
 import { mysqlBackup } from './sqlBackup';
 import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { BATCH, NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `\`${id.replaceAll('`', '``')}\``;
 const SYSTEM = ['information_schema', 'mysql', 'performance_schema', 'sys'];
@@ -248,8 +248,44 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
   }
 
   const rawSession = <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => session(database, write, fn, true);
+  /** Les lignes sont lues au rythme de qui les consomme. */
+  async function* cursor(_database: string, statement: string, params: Param[]) {
+    const conn = await connect();
+    let complete = false;
+    // Le délai du pilote ne s'applique pas aux flux ; il ne vaut ici que jusqu'au premier paquet.
+    let late = false;
+    const deadline = setTimeout(() => {
+      late = true;
+      void killQuery(conn).catch(() => {});
+    }, timeout);
+    try {
+      const raw = (conn as unknown as { connection: import('mysql2').Connection }).connection;
+      const rows = raw.query({
+        sql: statement,
+        values: params,
+        typeCast: (field: import('mysql2').TypeCastField, next: () => unknown) => (field.name.startsWith('_o') ? field.buffer() : next()),
+      }).stream({ highWaterMark: BATCH });
+      let batch: Record<string, unknown>[] = [];
+      for await (const row of rows) {
+        batch.push(row as Record<string, unknown>);
+        if (batch.length < BATCH) continue;
+        clearTimeout(deadline);
+        yield batch;
+        batch = [];
+      }
+      if (late) throw new Error(`Query timeout (${timeout / 1000} s)`);
+      if (batch.length) yield batch;
+      complete = true;
+    } finally {
+      clearTimeout(deadline);
+      // Abandonnée en cours de route, la connexion a encore des lignes à recevoir.
+      if (complete) await conn.end().catch(() => conn.destroy());
+      else conn.destroy();
+    }
+  }
+
   const sql = {
-    dialect, describe, session: rawSession, transaction: inTransaction(rawSession),
+    cursor, dialect, describe, session: rawSession, transaction: inTransaction(rawSession),
     interruptible: <T>(_database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
       withConnection(undefined, (conn) => killable(conn, signal, () => fn(executor(conn, true)))),
   };

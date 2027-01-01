@@ -9,7 +9,7 @@ import { drainServer, reuse } from './pool';
 import { postgresBackup } from './sqlBackup';
 import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, TABLE_COUNT_MAX, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { BATCH, NotFoundError, TABLE_COUNT_MAX, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `"${id.replaceAll('"', '""')}"`;
 
@@ -183,8 +183,24 @@ export function postgres(config: ConnectionConfig): Adapter {
     return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
   }
 
+  /** Curseur du serveur : les lignes ne partent qu'à la demande. */
+  async function* cursor(database: string, statement: string, params: Param[]) {
+    const client = await connect(database);
+    try {
+      await client.query('begin read only');
+      await client.query(`declare ologicdb_export no scroll cursor for ${statement}`, params);
+      for (;;) {
+        const { rows } = await client.query<Record<string, unknown>>(`fetch forward ${BATCH} from ologicdb_export`);
+        if (!rows.length) return;
+        yield rows;
+      }
+    } finally {
+      await client.end().catch(() => {});
+    }
+  }
+
   const sql = {
-    dialect, session, transaction: inTransaction(session), describe: describeWith,
+    cursor, dialect, session, transaction: inTransaction(session), describe: describeWith,
     interruptible: <T>(database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
       interruptibleClient(database, signal, (client) => fn(executor(client))),
   };

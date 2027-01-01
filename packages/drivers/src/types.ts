@@ -1,6 +1,9 @@
 import type { Readable } from 'node:stream';
 import type { AdminOp, MongoAccount, MongoAccountOp, MongoTrash, MongoRestoreReport, MongoOperation, MongoRole, MongoServerStatus, MongoFile, MongoSchema, MongoValueCount, BulkChange, MongoAffected, MongoExplain, MongoImportReport, BuilderSpec, DbObject, DbUser, MongoCollectionList, MongoCollectionStats, MongoDatabaseInfo, SqlDatabaseInfo, SqlServerInfo, SqlSession, SqlTableStats, MongoField, MongoFindResult, MongoAggregateResult, MongoIndex, MongoInfo, MongoSort, Scalar, Engine, Filter, DatabaseSchema, ObjectDescription, SqlPlan, Sort, TableColumns, Values } from '@ologicdb/shared';
 
+/** Lignes demandées à la fois à un curseur. */
+export const BATCH = 1000;
+
 export interface ConnectionConfig {
   engine: Engine;
   host: string;
@@ -59,6 +62,19 @@ export interface DataAccess {
   insert(ref: ObjectRef, input: RowInput): Promise<void>;
   update(ref: ObjectRef, input: RowUpdate): Promise<void>;
   remove(ref: ObjectRef, key: Values): Promise<void>;
+  /**
+   * Lecture par curseur, pour un export sans tout garder en mémoire. Absente là où le moteur
+   * ne l'offre pas : l'appelant lit alors avec `browse`.
+   */
+  export?(ref: ObjectRef, query: Omit<BrowseQuery, 'offset'>): Promise<RawExport>;
+}
+
+export interface RawExport {
+  columns: string[];
+  /** Il reste des lignes au-delà de `limit` ; connu avant de lire. */
+  truncated: boolean;
+  /** Par paquets. Arrêter de l'itérer ferme la connexion. */
+  rows: AsyncIterable<RawValue[][]>;
 }
 
 export interface RawSet {

@@ -9,7 +9,7 @@ import { drainServer, reuse } from './pool';
 import { mssqlBackup } from './mssqlBackup';
 import { readSchema, type CatalogObject } from './schema';
 import { sqlData, sqlImport, type Dialect, type Exec, type Param, type Sql } from './sql';
-import { NotFoundError, TABLE_COUNT_MAX, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { BATCH, NotFoundError, TABLE_COUNT_MAX, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `[${id.replaceAll(']', ']]')}]`;
 const base = (type: string) => type.split('(')[0]!;
@@ -260,7 +260,30 @@ export function mssql(config: ConnectionConfig): Adapter {
       return cancellable(signal, () => current?.cancel(), () => fn(exec));
     });
   };
-  const source = { dialect, session, transaction, describe: describeWith, importWrapper, interruptible };
+  /** Les lignes sont lues au rythme de qui les consomme. */
+  async function* cursor(database: string, statement: string, params: Param[]) {
+    const pool = await connect(database);
+    const request = pool.request();
+    let complete = false;
+    try {
+      params.forEach((value, i) => request.input(`p${i + 1}`, value));
+      const rows = request.toReadableStream({ highWaterMark: BATCH });
+      void request.query(statement);
+      let batch: Record<string, unknown>[] = [];
+      for await (const row of rows) {
+        batch.push(row as Record<string, unknown>);
+        if (batch.length < BATCH) continue;
+        yield batch;
+        batch = [];
+      }
+      if (batch.length) yield batch;
+      complete = true;
+    } finally {
+      if (!complete) request.cancel();
+      await pool.close().catch(() => {});
+    }
+  }
+  const source = { cursor, dialect, session, transaction, describe: describeWith, importWrapper, interruptible };
 
   const admin = sqlAdmin({
     engine: 'mssql',

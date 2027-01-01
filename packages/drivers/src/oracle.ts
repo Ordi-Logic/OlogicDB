@@ -9,7 +9,7 @@ import { drainServer, reuse } from './pool';
 import { cancellable, collector, numberOrNull, queryTimeout, sessionId, toTables } from './run';
 import { readSchema, type CatalogObject } from './schema';
 import { sqlData, sqlImport, type Dialect, type Exec, type Param, type Sql } from './sql';
-import { DataError, NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { BATCH, DataError, NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = quoting.oracle;
 const BINARY = /^(blob|raw|long raw|long|bfile|object)\b/i;
@@ -324,7 +324,25 @@ export function oracle(config: ConnectionConfig): Adapter {
 
   const interruptible = <T>(database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
     open(database, (c) => cancellable(signal, () => c.break(), () => fn(executor(c, false))));
-  const source = { dialect, session, transaction, describe: describeWith, interruptible };
+  async function* cursor(database: string, statement: string, params: Param[]) {
+    const connection = await connect(database);
+    try {
+      const { resultSet } = await connection.execute<Record<string, unknown>>(statement, binds(params), {
+        outFormat: oracledb.OUT_FORMAT_OBJECT,
+        resultSet: true,
+        fetchTypeHandler,
+      });
+      for (;;) {
+        const rows = await resultSet!.getRows(BATCH);
+        if (!rows.length) break;
+        yield rows;
+      }
+      await resultSet!.close();
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+  const source = { cursor, dialect, session, transaction, describe: describeWith, interruptible };
 
   const admin = sqlAdmin({
     engine: 'oracle',
