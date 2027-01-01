@@ -516,7 +516,7 @@ export function oracle(config: ConnectionConfig): Adapter {
           [database],
         );
         const described = await catalog(exec, database);
-        return readSchema(found, async (ref) => described(ref.name));
+        return readSchema(found, async () => (ref) => described(ref.name));
       }),
 
     tableStats: (database) =>

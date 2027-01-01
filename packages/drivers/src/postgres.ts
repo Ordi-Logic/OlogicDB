@@ -3,6 +3,7 @@ import type { ColumnInfo, IndexInfo, KeyInfo, ObjectDescription } from '@ologicd
 import { sqlBuilder } from './builder';
 import { cancellable, collector, numberOrNull, sessionId, toTables } from './run';
 import { sqlAdmin } from './adminSql';
+import { bucket } from './group';
 import { explainable, postgresPlan } from './plan';
 import { drainServer, reuse } from './pool';
 import { postgresBackup } from './sqlBackup';
@@ -31,32 +32,27 @@ const dialect: Dialect = {
   insertDefaults: (table) => `insert into ${table} default values`,
 };
 
-async function describeWith(exec: Exec, { schema = 'public', name }: ObjectRef): Promise<ObjectDescription> {
+/** Colonnes, index et clés de plusieurs tables, en trois requêtes. */
+async function catalog(exec: Exec, oids: number[]): Promise<(oid: number, schema: string) => ObjectDescription> {
   const q = async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[];
-  const [table] = await q<{ oid: number }>(
-    'select c.oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = $2',
-    [schema, name],
-  );
-  if (!table) throw new NotFoundError(name);
-  const found = await q<ColumnInfo & { identity: boolean }>(
-    `select a.attidentity <> '' as identity, a.attname as name, format_type(a.atttypid, a.atttypmod) as type, not a.attnotnull as nullable,
+  // Un seul paramètre, quel que soit le nombre de tables.
+  const list = `{${oids.join(',')}}`;
+  const found = await q<ColumnInfo & { table: number; identity: boolean }>(
+    `select a.attrelid as "table", a.attidentity <> '' as identity, a.attname as name, format_type(a.atttypid, a.atttypmod) as type, not a.attnotnull as nullable,
             pg_get_expr(d.adbin, d.adrelid) as "default",
             exists(select 1 from pg_index i where i.indrelid = a.attrelid and i.indisprimary and a.attnum = any(i.indkey)) as "primaryKey"
        from pg_attribute a left join pg_attrdef d on d.adrelid = a.attrelid and d.adnum = a.attnum
-      where a.attrelid = $1 and a.attnum > 0 and not a.attisdropped order by a.attnum`,
-    [table.oid],
+      where a.attrelid = any($1::oid[]) and a.attnum > 0 and not a.attisdropped order by a.attrelid, a.attnum`,
+    [list],
   );
-  const columns = found.map(({ identity, ...c }): ColumnInfo =>
-    identity || c.default?.startsWith('nextval(') ? { ...c, autoIncrement: true } : c,
-  );
-  const indexes = await q<IndexInfo>(
-    `select c.relname as name, i.indisunique as "unique", i.indisprimary as "primary",
+  const indexRows = await q<IndexInfo & { table: number }>(
+    `select i.indrelid as "table", c.relname as name, i.indisunique as "unique", i.indisprimary as "primary",
             array(select pg_get_indexdef(i.indexrelid, k, true) from generate_series(1, i.indnkeyatts) k) as columns
-       from pg_index i join pg_class c on c.oid = i.indexrelid where i.indrelid = $1 order by 1`,
-    [table.oid],
+       from pg_index i join pg_class c on c.oid = i.indexrelid where i.indrelid = any($1::oid[]) order by 2`,
+    [list],
   );
-  const keys = await q<KeyInfo & { refSchema: string | null; refTable: string | null; refColumns: string[] }>(
-    `select con.conname as name,
+  const keyRows = await q<KeyInfo & { table: number; refSchema: string | null; refTable: string | null; refColumns: string[] }>(
+    `select con.conrelid as "table", con.conname as name,
             case con.contype when 'p' then 'primary' when 'f' then 'foreign' when 'u' then 'unique' else 'check' end as kind,
             array(select a.attname::text from unnest(con.conkey) with ordinality k(n, o)
                     join pg_attribute a on a.attrelid = con.conrelid and a.attnum = k.n order by k.o) as columns,
@@ -64,16 +60,33 @@ async function describeWith(exec: Exec, { schema = 'public', name }: ObjectRef):
             (select r.relname from pg_class r where r.oid = con.confrelid) as "refTable",
             array(select a.attname::text from unnest(con.confkey) with ordinality k(n, o)
                     join pg_attribute a on a.attrelid = con.confrelid and a.attnum = k.n order by k.o) as "refColumns"
-       from pg_constraint con where con.conrelid = $1 and con.contype in ('p','f','u','c') order by 1`,
-    [table.oid],
+       from pg_constraint con where con.conrelid = any($1::oid[]) and con.contype in ('p','f','u','c') order by 2`,
+    [list],
   );
-  return {
-    columns,
-    indexes,
-    keys: keys.map(({ refSchema, refTable, refColumns, ...k }) =>
+  const byTable = <T extends { table: number }>(rows: T[]) => bucket(rows, (r) => Number(r.table));
+  const columns = byTable(found);
+  const indexes = byTable(indexRows);
+  const keys = byTable(keyRows);
+
+  return (oid, schema) => ({
+    columns: (columns.get(oid) ?? []).map(({ table, identity, ...c }): ColumnInfo =>
+      identity || c.default?.startsWith('nextval(') ? { ...c, autoIncrement: true } : c,
+    ),
+    indexes: (indexes.get(oid) ?? []).map(({ table, ...index }) => index),
+    keys: (keys.get(oid) ?? []).map(({ table, refSchema, refTable, refColumns, ...k }) =>
       refTable ? { ...k, ...(refSchema && refSchema !== schema ? { refSchema } : {}), refTable, refColumns } : k,
     ),
-  };
+  });
+}
+
+async function describeWith(exec: Exec, { schema = 'public', name }: ObjectRef): Promise<ObjectDescription> {
+  const { rows } = await exec(
+    'select c.oid from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname = $1 and c.relname = $2',
+    [schema, name],
+  );
+  if (!rows[0]) throw new NotFoundError(name);
+  const oid = Number(rows[0].oid);
+  return (await catalog(exec, [oid]))(oid, schema);
 }
 
 /** Plusieurs instructions sont admises ; chacune produit un résultat. */
@@ -278,12 +291,17 @@ export function postgres(config: ConnectionConfig): Adapter {
     schema: (database) =>
       session(database, false, async (exec) => {
         const { rows } = await exec(
-          `select s.nspname as s, c.relname as n, (c.relkind in ('v','m'))::int as view
+          `select s.nspname as s, c.relname as n, (c.relkind in ('v','m'))::int as view, c.oid
              from pg_class c join pg_namespace s on s.oid = c.relnamespace
             where c.relkind in ('r','p','v','m','f') and not c.relispartition
               and s.nspname !~ '^pg_' and s.nspname <> 'information_schema' order by 1, 2`,
         );
-        return readSchema(rows as unknown as CatalogObject[], (ref) => describeWith(exec, { database, ...ref }));
+        const oids = new Map(rows.map((r) => [JSON.stringify([r.s, r.n]), Number(r.oid)]));
+        const oid = (ref: { schema?: string; name: string }) => oids.get(JSON.stringify([ref.schema, ref.name]))!;
+        return readSchema(rows as unknown as CatalogObject[], async (refs) => {
+          const describe = await catalog(exec, refs.map(oid));
+          return (ref) => describe(oid(ref), ref.schema!);
+        });
       }),
 
     tableStats: (database) =>
