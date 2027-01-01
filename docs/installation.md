@@ -138,7 +138,7 @@ server {
 }
 ```
 
-Définissez alors `OLOGICDB_SECURE_COOKIE=1` et `OLOGICDB_TRUST_PROXY=1` (dans `docker-compose.yml`, lignes à décommenter). La seconde permet de limiter les tentatives et de journaliser par adresse réelle : ne l'activez que derrière un proxy.
+Définissez alors `OLOGICDB_SECURE_COOKIE=1` et `OLOGICDB_TRUST_PROXY=1` (dans `docker-compose.yml`, lignes à décommenter). La seconde permet de limiter les tentatives et de journaliser par adresse réelle : ne l'activez que derrière un proxy. Sa valeur est le nombre de proxys traversés : avec un second devant le premier (un CDN devant nginx, par exemple), mettez `2`.
 
 ## Authentification LDAP et Active Directory
 
@@ -314,7 +314,7 @@ Mise à jour : sauvegardez, récupérez la nouvelle version, puis `docker compos
 | `OLOGICDB_SECRET` | fichier `secret.key` | clé maître, 32 octets en base64 |
 | `OLOGICDB_SQLITE_DIRS` | `<data>/sqlite` | dossiers dont les fichiers SQLite peuvent être ouverts, séparés par `:` |
 | `OLOGICDB_SECURE_COOKIE` | désactivé | `1` : cookie réservé à HTTPS |
-| `OLOGICDB_TRUST_PROXY` | désactivé | `1` : faire confiance aux en-têtes du proxy |
+| `OLOGICDB_TRUST_PROXY` | désactivé | nombre de proxys placés devant OlogicDB (`1` en général), pour lire l'adresse réelle dans leurs en-têtes |
 | `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore` |
 | `OLOGICDB_SQL_TOOLS` | PATH | dossier de `pg_dump`, `pg_restore` et des clients MariaDB ou MySQL |
 | `OLOGICDB_SETUP_TOKEN` | aléatoire | jeton d'installation imposé |

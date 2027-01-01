@@ -2,7 +2,14 @@ import type { ChildProcess } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { DataError } from './types';
 
-/* Outils de sauvegarde externes : leur journal, leur fin et leur sortie. */
+/* Outils de sauvegarde externes : leur environnement, leur journal, leur fin et leur sortie. */
+
+/** Les outils n'ont pas à connaître l'environnement d'OlogicDB, qui porte sa clé maître. */
+export const environment = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
+  PATH: process.env.PATH,
+  ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
+  ...extra,
+});
 
 /** Fin du journal d'un outil, sans identifiants. */
 export function journal(child: ChildProcess) {

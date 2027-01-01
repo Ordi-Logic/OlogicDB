@@ -44,11 +44,18 @@ export async function endSession(ctx: AppContext, req: FastifyRequest, reply: Fa
 
 export const sessionHash = (req: FastifyRequest) => sha256(req.cookies[COOKIE] ?? '');
 
+/** Le compte n'est lu qu'une fois par requête : à l'arrivée, puis repris par la route. */
+const found = new WeakMap<FastifyRequest, StoredUser>();
+
 export async function currentUser(ctx: AppContext, req: FastifyRequest): Promise<StoredUser | null> {
+  const known = found.get(req);
+  if (known) return known;
   if (!req.cookies[COOKIE]) return null;
   const session = await ctx.repo().getSession(sessionHash(req));
   const user = session && (await ctx.repo().getUser(session.userId));
-  return user && !user.disabled ? user : null;
+  if (!user || user.disabled) return null;
+  found.set(req, user);
+  return user;
 }
 
 export async function requireUser(ctx: AppContext, req: FastifyRequest, role?: 'admin'): Promise<StoredUser> {

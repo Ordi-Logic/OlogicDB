@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import Database from 'better-sqlite3';
-import { exit, journal, toolOutput } from './process';
+import { environment, exit, journal, toolOutput } from './process';
 import { DataError, TIMEOUT_MS, type BackupAccess, type ConnectionConfig } from './types';
 
 /*
@@ -37,7 +37,7 @@ async function find(names: string[], tools?: string): Promise<Tool | null> {
   for (const name of names) {
     const file = tools ? path.join(tools, name) : name;
     try {
-      const { stdout } = await promisify(execFile)(file, ['--version'], { timeout: 10_000 });
+      const { stdout } = await promisify(execFile)(file, ['--version'], { timeout: 10_000, env: environment() });
       return { path: file, version: /\d+\.\d+(\.\d+)?/.exec(stdout.replace(/^.*?Ver\s+[\d.]+\s+Distrib/, ''))?.[0] ?? '?', mariadb: /MariaDB/i.test(stdout) };
     } catch {
       // Absent : on essaie le suivant.
@@ -57,13 +57,6 @@ async function need(names: string[], tools?: string): Promise<Tool> {
   if (!tool) throw new DataError('unsupported_operation', names[0]);
   return tool;
 }
-
-/** Les outils n'ont pas à connaître l'environnement d'OlogicDB, qui porte sa clé maître. */
-const environment = (extra: Record<string, string> = {}): NodeJS.ProcessEnv => ({
-  PATH: process.env.PATH,
-  ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}),
-  ...extra,
-});
 
 const postgresEnv = (config: ConnectionConfig) =>
   environment({

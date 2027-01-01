@@ -163,7 +163,8 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
     const query = gridfsDownloadSchema.parse(req.query);
     const file = await remote(() => documents.download(ref(query), { _id: query.id }));
     const type = query.preview === '1' && file.length <= PREVIEW_MAX_BYTES ? previewType(file.filename) : null;
-    if (!type) await audit(ctx, user.username, 'export', `${query.db}.${query.name}`, file.filename, connection.name);
+    // Un aperçu livre aussi le contenu : il est journalisé comme un téléchargement.
+    await audit(ctx, user.username, 'export', `${query.db}.${query.name}`, type ? `${file.filename} (preview)` : file.filename, connection.name);
     reply
       .header('content-type', type ? (type === 'text/plain' ? 'text/plain; charset=utf-8' : type) : 'application/octet-stream')
       .header('content-disposition', `${type ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`)
@@ -484,8 +485,8 @@ export function mongoRoutes(app: FastifyInstance, ctx: AppContext, { authorized,
   });
 
   app.post<Id>(`${BASE}/import`, { bodyLimit: 32 * 1024 * 1024 }, async (req) => {
-    const input = mongoImportSchema.parse(req.body);
     const { user, connection, documents } = await writer(req);
+    const input = mongoImportSchema.parse(req.body);
     const format = input.format ?? detectFormat(input.content);
     const rows = await remote(async () => parseImport(input.content, format, true));
     if (input.preview) {
