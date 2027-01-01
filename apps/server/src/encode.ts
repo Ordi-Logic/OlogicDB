@@ -1,5 +1,5 @@
-import type { RawPage, RawSet, RawValue } from '@ologicdb/drivers';
-import { toCsvText, type Cell, type DataPage, type ResultSet } from '@ologicdb/shared';
+import type { RawExport, RawPage, RawSet, RawValue } from '@ologicdb/drivers';
+import { csvField, toCsvText, type Cell, type DataPage, type ResultSet } from '@ologicdb/shared';
 
 /** Au-delà, la grille n'affiche qu'un aperçu et la valeur n'est pas modifiable. */
 const MAX_TEXT = 20_000;
@@ -21,6 +21,25 @@ const plain = (value: RawValue) => (Buffer.isBuffer(value) ? value.toString('bas
 
 export const toCsv = ({ columns, rows }: RawPage) =>
   toCsvText(columns.map((c) => c.name), rows.map((r) => r.map(plain)));
+
+/** Le même texte que `toCsv`, écrit paquet par paquet. */
+export async function* csvStream({ columns, rows }: RawExport) {
+  const line = (values: unknown[]) => `${values.map(csvField).join(',')}\r\n`;
+  yield `\uFEFF${line(columns)}`;
+  for await (const batch of rows) yield batch.map((r) => line(r.map(plain))).join('');
+}
+
+/** Le même texte que `toJson`, écrit paquet par paquet. */
+export async function* jsonStream({ columns, rows }: RawExport) {
+  let separator = '[\n  ';
+  for await (const batch of rows) {
+    // Les retours à la ligne des valeurs sont échappés : seuls ceux de la mise en page sont indentés.
+    const objects = batch.map((row) => JSON.stringify(Object.fromEntries(columns.map((c, i) => [c, plain(row[i]!)])), null, 2).replaceAll('\n', '\n  '));
+    yield separator + objects.join(',\n  ');
+    separator = ',\n  ';
+  }
+  yield separator.startsWith('[') ? '[]' : '\n]';
+}
 
 export const toResultSet = (set: RawSet): ResultSet => ({ ...set, rows: set.rows.map((row) => row.map(cell)) });
 

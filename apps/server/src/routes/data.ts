@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Adapter, ObjectRef } from '@ologicdb/drivers';
@@ -6,7 +7,7 @@ import {
 } from '@ologicdb/shared';
 import { requireUser } from '../auth';
 import type { AppContext } from '../context';
-import { toCsv, toDataPage, toJson } from '../encode';
+import { csvStream, jsonStream, toCsv, toDataPage, toJson } from '../encode';
 import { HttpError } from '../errors';
 import { hasFeature } from '../licensing/service';
 import { remote } from '../remote';
@@ -61,12 +62,39 @@ export function dataRoutes(app: FastifyInstance, ctx: AppContext, { authorized, 
   app.post<Id>(`${BASE}/export`, async (req, reply) => {
     const { user, connection, adapter } = await access(req, 60_000);
     const query = exportSchema.parse(req.body);
-    const page = await remote(() => adapter.browse(ref(query), { ...query, limit: EXPORT_MAX_ROWS, offset: 0 }));
-    await audit(user, connection, 'export', path(query), `${query.format}, ${page.rows.length}`);
-    reply
-      .header('content-type', query.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8')
-      .header('content-disposition', 'attachment')
-      .header('x-ologicdb-truncated', page.hasMore ? '1' : '0');
+    const headers = (truncated: boolean) =>
+      reply
+        .header('content-type', query.format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json; charset=utf-8')
+        .header('content-disposition', 'attachment')
+        .header('x-ologicdb-truncated', truncated ? '1' : '0');
+    const record = (count: number) => audit(user, connection, 'export', path(query), `${query.format}, ${count}`);
+    const options = { ...query, limit: EXPORT_MAX_ROWS };
+
+    if (adapter.export) {
+      const source = await remote(() => adapter.export!(ref(query), options));
+      let count = 0;
+      const counted = (async function* () {
+        for await (const batch of source.rows) {
+          count += batch.length;
+          yield batch;
+        }
+      })();
+      const encode = query.format === 'csv' ? csvStream : jsonStream;
+      async function* body() {
+        try {
+          yield* encode({ ...source, rows: counted });
+        } finally {
+          // Même interrompu, un export a laissé sortir des lignes.
+          await record(count);
+        }
+      }
+      headers(source.truncated);
+      return reply.send(Readable.from(body()));
+    }
+
+    const page = await remote(() => adapter.browse(ref(query), { ...options, offset: 0 }));
+    await record(page.rows.length);
+    headers(page.hasMore);
     return query.format === 'csv' ? toCsv(page) : toJson(page);
   });
 

@@ -5,10 +5,11 @@ import { sqlBuilder } from './builder';
 import { groupBy } from './group';
 import { oracleBackup } from './oracleBackup';
 import { explainable, oraclePlan, type OraclePlanRow } from './plan';
+import { drainServer, reuse } from './pool';
 import { cancellable, collector, numberOrNull, queryTimeout, sessionId, toTables } from './run';
 import { readSchema, type CatalogObject } from './schema';
 import { sqlData, sqlImport, type Dialect, type Exec, type Param, type Sql } from './sql';
-import { DataError, NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { BATCH, DataError, NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = quoting.oracle;
 const BINARY = /^(blob|raw|long raw|long|bfile|object)\b/i;
@@ -292,7 +293,16 @@ export function oracle(config: ConnectionConfig): Adapter {
     }
   }
 
-  const session: Sql['session'] = (database, write, fn) => open(database, (c) => fn(executor(c, write)));
+  const session: Sql['session'] = (database, write, fn) => {
+    const use = (c: oracledb.Connection) => fn(executor(c, write));
+    if (write) return open(database, use);
+    const pooled = {
+      open: () => connect(database),
+      alive: (c: oracledb.Connection) => c.ping(),
+      close: (c: oracledb.Connection) => c.close(),
+    };
+    return reuse(config, database, pooled, use);
+  };
 
   const transaction: Sql['transaction'] = (database, fn) =>
     open(database, async (connection) => {
@@ -314,7 +324,25 @@ export function oracle(config: ConnectionConfig): Adapter {
 
   const interruptible = <T>(database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
     open(database, (c) => cancellable(signal, () => c.break(), () => fn(executor(c, false))));
-  const source = { dialect, session, transaction, describe: describeWith, interruptible };
+  async function* cursor(database: string, statement: string, params: Param[]) {
+    const connection = await connect(database);
+    try {
+      const { resultSet } = await connection.execute<Record<string, unknown>>(statement, binds(params), {
+        outFormat: oracledb.OUT_FORMAT_OBJECT,
+        resultSet: true,
+        fetchTypeHandler,
+      });
+      for (;;) {
+        const rows = await resultSet!.getRows(BATCH);
+        if (!rows.length) break;
+        yield rows;
+      }
+      await resultSet!.close();
+    } finally {
+      await connection.close().catch(() => {});
+    }
+  }
+  const source = { cursor, dialect, session, transaction, describe: describeWith, interruptible };
 
   const admin = sqlAdmin({
     engine: 'oracle',
@@ -506,7 +534,7 @@ export function oracle(config: ConnectionConfig): Adapter {
           [database],
         );
         const described = await catalog(exec, database);
-        return readSchema(found, async (ref) => described(ref.name));
+        return readSchema(found, async () => (ref) => described(ref.name));
       }),
 
     tableStats: (database) =>
@@ -557,8 +585,11 @@ export function oracle(config: ConnectionConfig): Adapter {
         ),
       ),
 
-    test: () =>
-      run(async (q) => (await q<{ v: string }>('select version_full as "v" from product_component_version where rownum = 1'))[0]!.v),
+    // Une connexion gardée ne dirait rien d'un mot de passe changé depuis.
+    test: async () => {
+      await drainServer(config);
+      return run(async (q) => (await q<{ v: string }>('select version_full as "v" from product_component_version where rownum = 1'))[0]!.v);
+    },
 
     listDatabases: () =>
       run(async (q) =>

@@ -109,7 +109,8 @@ export function sqlite(config: ConnectionConfig): Adapter {
         const { rows } = await exec(
           "select name as n, type = 'view' as view from sqlite_schema where type in ('table','view') and name not like 'sqlite\\_%' escape '\\' order by 1",
         );
-        return readSchema(rows as unknown as CatalogObject[], (ref) => describeWith(exec, { database, ...ref }));
+        // Base locale : une requête par table ne coûte pas d'aller-retour.
+        return readSchema(rows as unknown as CatalogObject[], async () => (ref) => describeWith(exec, { database, ...ref }));
       }),
 
     backup: sqliteBackup(config),

@@ -30,8 +30,10 @@ function simplify(value: unknown): unknown {
  * nombres ordinaires, tout le reste (Long, Decimal128, dates…) garde son type.
  * Les documents doivent avoir été lus avec `promoteValues: false`.
  */
-export const stringify = (value: unknown, indent: number | undefined = 2) =>
-  JSON.stringify(simplify(EJSON.serialize(value as object, { relaxed: false })), null, indent);
+export const stringify = (value: unknown, indent: number | undefined = 2) => JSON.stringify(toPlain(value), null, indent);
+
+/** La même forme, en objets : pour les cellules d'une grille, sans écrire puis relire le texte. */
+export const toPlain = (value: unknown) => simplify(EJSON.serialize(value as object, { relaxed: false }));
 
 /** Lit de l'Extended JSON en conservant les types ; lève une erreur plutôt que d'arrondir. */
 export function parse(text: string): unknown {

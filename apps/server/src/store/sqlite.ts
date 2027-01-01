@@ -10,6 +10,10 @@ const SCHEMA = `
   create table if not exists queries (id text primary key, user_id text not null, connection_id text not null, at integer not null, named integer not null, data text not null);
   create table if not exists settings (key text primary key, data text not null);
   create table if not exists sessions (token_hash text primary key, user_id text not null, expires_at integer not null);
+  create index if not exists sessions_user on sessions (user_id);
+  create index if not exists sessions_expiry on sessions (expires_at);
+  create index if not exists queries_owner on queries (user_id, connection_id, at);
+  create index if not exists queries_connection on queries (connection_id);
 `;
 
 export function sqliteRepository(file: string): ConfigRepository {

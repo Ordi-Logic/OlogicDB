@@ -10,7 +10,7 @@ import { oidcFinish, oidcStart, type OidcFlow } from '../identity/oidc';
 import { provision } from '../identity/provision';
 import { hasFeature } from '../licensing/service';
 import { bindPassword, clientSecret, loadAuthSettings } from '../identity/settings';
-import { DuplicateError, type StoredUser } from '../store';
+import { DuplicateError, usernameKey, type StoredUser } from '../store';
 
 const FLOW_COOKIE = 'ologicdb_oidc';
 const FLOW_PATH = '/api/auth/oidc';
@@ -33,7 +33,31 @@ async function authenticate(ctx: AppContext, req: FastifyRequest, username: stri
   return provision(ctx, { source: 'ldap', externalId: identity.id, username, groups: identity.groups }, settings.ldap, language(req));
 }
 
+/**
+ * Échecs par nom de compte : la limite par adresse ne voit pas un essai réparti sur plusieurs.
+ * Large et de courte durée, pour qu'un tiers ne puisse pas bloquer un compte à bon compte.
+ */
+function accountLimit(max = 30, windowMs = 15 * 60_000) {
+  const failures = new Map<string, { count: number; until: number }>();
+  const current = (name: string) => {
+    const entry = failures.get(name);
+    return entry && entry.until > Date.now() ? entry : undefined;
+  };
+  return {
+    blocked: (name: string) => (current(name)?.count ?? 0) >= max,
+    failed(name: string) {
+      // Des noms au hasard ne doivent pas faire grossir la mémoire sans fin.
+      if (failures.size >= 10_000) for (const [key, e] of failures) if (e.until <= Date.now() || failures.size >= 10_000) failures.delete(key);
+      const entry = current(name) ?? { count: 0, until: Date.now() + windowMs };
+      entry.count++;
+      failures.set(name, entry);
+    },
+    succeeded: (name: string) => void failures.delete(name),
+  };
+}
+
 export function authRoutes(app: FastifyInstance, ctx: AppContext) {
+  const accounts = accountLimit();
   const limited = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
   const open = { config: { public: true } };
   const signIn = { config: { public: true, rateLimit: { max: 10, timeWindow: '1 minute' } } };
@@ -47,6 +71,8 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.post('/api/auth/login', signIn, async (req, reply) => {
     const { username, password } = loginSchema.parse(req.body);
+    const account = usernameKey(username);
+    if (accounts.blocked(account)) throw new HttpError(429, 'too_many_requests');
     let user: StoredUser | null = null;
     let reason = 'invalid_credentials';
     try {
@@ -58,7 +84,11 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
     } finally {
       if (!user) await audit(ctx, username.slice(0, 64), 'login_failed', reason, req.ip);
     }
-    if (!user) throw new HttpError(401, 'invalid_credentials');
+    if (!user) {
+      accounts.failed(account);
+      throw new HttpError(401, 'invalid_credentials');
+    }
+    accounts.succeeded(account);
     await startSession(ctx, req, reply, user.id);
     await audit(ctx, user.username, 'login', user.source, req.ip);
     return publicUser(user);

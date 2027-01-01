@@ -101,6 +101,16 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect(seen).toBe('10.0.0.2');
     });
 
+    it('limite les essais sur un compte, quelle que soit l’adresse', async () => {
+      const attempt = (n: number) =>
+        app.inject({
+          method: 'POST', url: '/api/auth/login', remoteAddress: `10.1.0.${n}`, headers: { 'x-ologicdb': '1' },
+          payload: { username: n % 2 ? 'Cible' : 'cible', password: 'faux' },
+        });
+      for (let i = 1; i <= 30; i++) expect((await attempt(i)).statusCode).toBe(401);
+      expect((await attempt(31)).statusCode).toBe(429);
+    });
+
     it('authentifie', async () => {
       expect((await login('root', 'mauvais')).status).toBe(401);
       expect((await login('inconnu')).status).toBe(401);

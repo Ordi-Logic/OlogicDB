@@ -2,13 +2,14 @@ import mysql from 'mysql2/promise';
 import { sqlBuilder } from './builder';
 import { cancellable, collector, numberOrNull, queryTimeout, sessionId, toTables } from './run';
 import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
-import { groupBy } from './group';
+import { bucket, groupBy } from './group';
 import { sqlAdmin } from './adminSql';
 import { explainable, mysqlPlan } from './plan';
+import { drainServer, reuse } from './pool';
 import { mysqlBackup } from './sqlBackup';
 import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
-import { NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
+import { BATCH, NotFoundError, TIMEOUT_MS, type Adapter, type ConnectionConfig, type ObjectRef, type RawSet, type RawValue } from './types';
 
 const quote = (id: string) => `\`${id.replaceAll('`', '``')}\``;
 const SYSTEM = ['information_schema', 'mysql', 'performance_schema', 'sys'];
@@ -41,68 +42,82 @@ function mysqlDefault(type: string, value: string, extra: string): string {
   return dialect.literal!(value);
 }
 
-function describer(engine: ConnectionConfig['engine']) {
-  return async (exec: Exec, { database, name }: ObjectRef): Promise<ObjectDescription> => {
-    const q = async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[];
-    const raw = await q<{ name: string; type: string; nullable: string; def: string | null; k: string; extra: string }>(
-      `select column_name as name, column_type as type, is_nullable as nullable, column_default as def, column_key as k, extra as extra
-         from information_schema.columns where table_schema = ? and table_name = ? order by ordinal_position`,
-      [database, name],
+/** Colonnes, index et clés d'une table, ou de toute une base en trois requêtes. */
+function cataloger(engine: ConnectionConfig['engine']) {
+  return async (exec: Exec, database: string, name?: string): Promise<(table: string) => ObjectDescription> => {
+    const q = async <R>(sql: string) => (await exec(sql, name === undefined ? [database] : [database, name])).rows as R[];
+    const only = (column: string) => (name === undefined ? '' : ` and ${column} = ?`);
+    const found = await q<{ table: string; name: string; type: string; nullable: string; def: string | null; k: string; extra: string }>(
+      `select table_name as \`table\`, column_name as name, column_type as type, is_nullable as nullable, column_default as def, column_key as k, extra as extra
+         from information_schema.columns where table_schema = ?${only('table_name')} order by table_name, ordinal_position`,
     );
-    if (!raw.length) throw new NotFoundError(name);
-    const columns: ColumnInfo[] = raw.map((c) => {
-      // MariaDB renvoie le texte 'NULL' pour l'absence de valeur par défaut.
-      const value = engine === 'mariadb' && c.def === 'NULL' ? null : c.def;
-      return {
-        name: c.name,
-        type: c.type,
-        nullable: c.nullable === 'YES',
-        default: value,
-        primaryKey: c.k === 'PRI',
-        ...(c.extra.includes('auto_increment') ? { autoIncrement: true } : {}),
-        // MariaDB donne du SQL ; MySQL donne la valeur brute, à citer.
-        ...(engine === 'mysql' && value !== null ? { defaultSql: mysqlDefault(c.type, value, c.extra) } : {}),
-      };
-    });
-
-    const stats = await q<{ name: string; col: string | null; nonUnique: number }>(
-      `select index_name as name, column_name as col, non_unique as nonUnique
-         from information_schema.statistics where table_schema = ? and table_name = ? order by index_name, seq_in_index`,
-      [database, name],
+    const stats = await q<{ table: string; name: string; col: string | null; nonUnique: number }>(
+      `select table_name as \`table\`, index_name as name, column_name as col, non_unique as nonUnique
+         from information_schema.statistics where table_schema = ?${only('table_name')} order by table_name, index_name, seq_in_index`,
     );
-    const indexes = groupBy(
-      stats,
-      (r) => r.name,
-      (r) => ({ name: r.name, columns: [] as string[], unique: !Number(r.nonUnique), primary: r.name === 'PRIMARY' }),
-      (acc, r) => acc.columns.push(r.col ?? '(expression)'),
-    );
-
-    const usage = await q<{ name: string; type: string; col: string; refSchema: string | null; refTable: string | null; refColumn: string | null }>(
-      `select tc.constraint_name as name, tc.constraint_type as type, k.column_name as col,
+    const usage = await q<{ table: string; name: string; type: string; col: string; refSchema: string | null; refTable: string | null; refColumn: string | null }>(
+      `select tc.table_name as \`table\`, tc.constraint_name as name, tc.constraint_type as type, k.column_name as col,
               k.referenced_table_schema as refSchema, k.referenced_table_name as refTable, k.referenced_column_name as refColumn
          from information_schema.table_constraints tc
          join information_schema.key_column_usage k
            on k.constraint_schema = tc.constraint_schema and k.constraint_name = tc.constraint_name
           and k.table_schema = tc.table_schema and k.table_name = tc.table_name
-        where tc.table_schema = ? and tc.table_name = ? order by 1, k.ordinal_position`,
-      [database, name],
+          -- Le catalogue compare sans la casse : « parent » prendrait les colonnes de « Parent ».
+          and binary k.table_name = binary tc.table_name
+        where tc.table_schema = ?${only('tc.table_name')} order by tc.table_name, tc.constraint_name, k.ordinal_position`,
     );
-    const kinds: Record<string, KeyInfo['kind']> = { 'PRIMARY KEY': 'primary', 'FOREIGN KEY': 'foreign', UNIQUE: 'unique' };
-    const keys = groupBy<(typeof usage)[number], KeyInfo>(
-      usage,
-      (r) => `${r.type}/${r.name}`,
-      (r) => ({
-        name: r.name,
-        kind: kinds[r.type] ?? 'check',
-        columns: [],
-        ...(r.refTable ? { ...(r.refSchema && r.refSchema !== database ? { refSchema: r.refSchema } : {}), refTable: r.refTable, refColumns: [] } : {}),
-      }),
-      (acc, r) => {
-        acc.columns.push(r.col);
-        if (r.refColumn) acc.refColumns?.push(r.refColumn);
-      },
-    );
-    return { columns, indexes, keys };
+    // Rangées par nom exact : les comparaisons du catalogue ignorent parfois la casse.
+    const byTable = <T extends { table: string }>(rows: T[]) => {
+      const grouped = bucket(rows, (r) => r.table);
+      return (table: string) => grouped.get(table) ?? [];
+    };
+    const columnsOf = byTable(found);
+    const statsOf = byTable(stats);
+    const usageOf = byTable(usage);
+
+    return (table) => {
+      const raw = columnsOf(table);
+      if (!raw.length) throw new NotFoundError(table);
+      const columns: ColumnInfo[] = raw.map((c) => {
+        // MariaDB renvoie le texte 'NULL' pour l'absence de valeur par défaut.
+        const value = engine === 'mariadb' && c.def === 'NULL' ? null : c.def;
+        return {
+          name: c.name,
+          type: c.type,
+          nullable: c.nullable === 'YES',
+          default: value,
+          primaryKey: c.k === 'PRI',
+          ...(c.extra.includes('auto_increment') ? { autoIncrement: true } : {}),
+          // MariaDB donne du SQL ; MySQL donne la valeur brute, à citer.
+          ...(engine === 'mysql' && value !== null ? { defaultSql: mysqlDefault(c.type, value, c.extra) } : {}),
+        };
+      });
+
+      const indexes = groupBy(
+        statsOf(table),
+        (r) => r.name,
+        (r) => ({ name: r.name, columns: [] as string[], unique: !Number(r.nonUnique), primary: r.name === 'PRIMARY' }),
+        (acc, r) => acc.columns.push(r.col ?? '(expression)'),
+      );
+
+      const kinds: Record<string, KeyInfo['kind']> = { 'PRIMARY KEY': 'primary', 'FOREIGN KEY': 'foreign', UNIQUE: 'unique' };
+      const usageRows = usageOf(table);
+      const keys = groupBy<(typeof usageRows)[number], KeyInfo>(
+        usageRows,
+        (r) => `${r.type}/${r.name}`,
+        (r) => ({
+          name: r.name,
+          kind: kinds[r.type] ?? 'check',
+          columns: [],
+          ...(r.refTable ? { ...(r.refSchema && r.refSchema !== database ? { refSchema: r.refSchema } : {}), refTable: r.refTable, refColumns: [] } : {}),
+        }),
+        (acc, r) => {
+          acc.columns.push(r.col);
+          if (r.refColumn) acc.refColumns?.push(r.refColumn);
+        },
+      );
+      return { columns, indexes, keys };
+    };
   };
 }
 
@@ -145,7 +160,8 @@ function execute(conn: mysql.Connection, text: string, maxRows: number): Promise
 
 /** MySQL et MariaDB. */
 export function mysqlAdapter(config: ConnectionConfig): Adapter {
-  const describe = describer(config.engine);
+  const catalog = cataloger(config.engine);
+  const describe = async (exec: Exec, { database, name }: ObjectRef) => (await catalog(exec, database, name))(name);
   const timeout = queryTimeout(config);
 
   const connect = async (database?: string) => {
@@ -162,15 +178,28 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     return conn;
   };
 
+  async function killQuery(conn: mysql.Connection) {
+    const other = await connect();
+    await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
+  }
+
+  /** Le délai du pilote n'abandonne que l'attente : le serveur poursuivrait la requête. */
+  function stopOnTimeout<T>(conn: mysql.Connection, query: Promise<T>): Promise<T> {
+    return query.catch(async (err: { code?: string }) => {
+      if (err.code === 'PROTOCOL_SEQUENCE_TIMEOUT') await killQuery(conn).catch(() => {});
+      throw err;
+    });
+  }
+
   function executor(conn: mysql.Connection, raw: boolean): Exec {
     return async (sql, params = []) => {
-      const [result] = await conn.query({
+      const [result] = await stopOnTimeout(conn, conn.query({
         sql,
         values: params,
         timeout,
         // Les colonnes de la grille sont aliasées _oN ; le catalogue garde les types natifs.
         ...(raw ? { typeCast: (field: mysql.TypeCastField, next: () => unknown) => (field.name.startsWith('_o') ? field.buffer() : next()) } : {}),
-      });
+      }));
       return Array.isArray(result)
         ? { rows: result as Record<string, unknown>[], affected: 0 }
         : { rows: [], affected: result.affectedRows };
@@ -188,19 +217,23 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
 
   /** La requête en cours est tuée par une seconde connexion quand `signal` s'interrompt. */
   function killable<T>(conn: mysql.Connection, signal: AbortSignal | undefined, run: () => Promise<T>) {
-    const cancel = async () => {
-      const other = await connect();
-      await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
-    };
-    return cancellable(signal, cancel, run);
+    return cancellable(signal, () => killQuery(conn), run);
   }
 
+  const pooled = {
+    open: () => connect(),
+    alive: (conn: mysql.Connection) => conn.ping(),
+    close: (conn: mysql.Connection) => conn.end().catch(() => conn.destroy()),
+  };
+
   const session = <T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>, raw = false) =>
-    withConnection(undefined, async (conn) => {
-      // En mode non strict, le serveur tronquerait silencieusement une valeur invalide.
-      if (write) await conn.query("set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')");
-      return fn(executor(conn, raw));
-    });
+    write
+      ? withConnection(undefined, async (conn) => {
+          // En mode non strict, le serveur tronquerait silencieusement une valeur invalide.
+          await conn.query("set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')");
+          return fn(executor(conn, raw));
+        })
+      : reuse(config, '', pooled, (conn) => fn(executor(conn, raw)));
 
   function run<T>(fn: (q: <R>(sql: string, params?: Param[]) => Promise<R[]>) => Promise<T>) {
     return session('', false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
@@ -215,8 +248,44 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
   }
 
   const rawSession = <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => session(database, write, fn, true);
+  /** Les lignes sont lues au rythme de qui les consomme. */
+  async function* cursor(_database: string, statement: string, params: Param[]) {
+    const conn = await connect();
+    let complete = false;
+    // Le délai du pilote ne s'applique pas aux flux ; il ne vaut ici que jusqu'au premier paquet.
+    let late = false;
+    const deadline = setTimeout(() => {
+      late = true;
+      void killQuery(conn).catch(() => {});
+    }, timeout);
+    try {
+      const raw = (conn as unknown as { connection: import('mysql2').Connection }).connection;
+      const rows = raw.query({
+        sql: statement,
+        values: params,
+        typeCast: (field: import('mysql2').TypeCastField, next: () => unknown) => (field.name.startsWith('_o') ? field.buffer() : next()),
+      }).stream({ highWaterMark: BATCH });
+      let batch: Record<string, unknown>[] = [];
+      for await (const row of rows) {
+        batch.push(row as Record<string, unknown>);
+        if (batch.length < BATCH) continue;
+        clearTimeout(deadline);
+        yield batch;
+        batch = [];
+      }
+      if (late) throw new Error(`Query timeout (${timeout / 1000} s)`);
+      if (batch.length) yield batch;
+      complete = true;
+    } finally {
+      clearTimeout(deadline);
+      // Abandonnée en cours de route, la connexion a encore des lignes à recevoir.
+      if (complete) await conn.end().catch(() => conn.destroy());
+      else conn.destroy();
+    }
+  }
+
   const sql = {
-    dialect, describe, session: rawSession, transaction: inTransaction(rawSession),
+    cursor, dialect, describe, session: rawSession, transaction: inTransaction(rawSession),
     interruptible: <T>(_database: string, signal: AbortSignal, fn: (exec: Exec) => Promise<T>) =>
       withConnection(undefined, (conn) => killable(conn, signal, () => fn(executor(conn, true)))),
   };
@@ -230,7 +299,7 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     async run(database, statements) {
       const conn = await connect(database);
       try {
-        for (const statement of statements) await conn.query({ sql: statement, timeout });
+        for (const statement of statements) await stopOnTimeout(conn, conn.query({ sql: statement, timeout }));
       } finally {
         await conn.end().catch(() => conn.destroy());
       }
@@ -267,7 +336,7 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
       const statement = explainable(text);
       // Une seule instruction par requête : le pilote n'active pas `multipleStatements`.
       return withConnection(database, async (conn) => {
-        const [rows] = await killable(conn, signal, () => conn.query({ sql: `explain format=json ${statement}`, timeout }));
+        const [rows] = await killable(conn, signal, () => stopOnTimeout(conn, conn.query({ sql: `explain format=json ${statement}`, timeout })));
         const raw = String(Object.values((rows as Record<string, unknown>[])[0]!)[0]);
         return { nodes: mysqlPlan(JSON.parse(raw)), raw };
       });
@@ -325,7 +394,10 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
              from information_schema.tables where table_schema = ? order by 1`,
           [database],
         );
-        return readSchema(rows as unknown as CatalogObject[], (ref) => describe(exec, { database, ...ref }));
+        return readSchema(rows as unknown as CatalogObject[], async () => {
+          const described = await catalog(exec, database);
+          return (ref) => described(ref.name);
+        });
       }),
 
     tableStats: (database) =>
@@ -357,7 +429,11 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
         ),
       ),
 
-    test: () => run(async (q) => (await q<{ v: string }>('select version() as v'))[0]!.v),
+    // Une connexion gardée ne dirait rien d'un mot de passe changé depuis.
+    test: async () => {
+      await drainServer(config);
+      return run(async (q) => (await q<{ v: string }>('select version() as v'))[0]!.v);
+    },
 
     listDatabases: () =>
       run(async (q) =>

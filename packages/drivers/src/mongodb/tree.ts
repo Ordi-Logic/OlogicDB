@@ -114,15 +114,16 @@ export function identifiers(keys: Values[]): Document {
   return { _id: { $in: ids } };
 }
 
-/** Abrège les champs volumineux d'un document trop gros pour être affiché. */
-function shorten(doc: Document): string {
+/** Abrège les champs volumineux d'un document trop gros pour être affiché ; `whole` : rien n'a été retiré. */
+function shorten(doc: Document): { text: string; whole: boolean } {
   const text = stringify(doc);
-  if (text.length <= MAX_DOCUMENT) return text;
+  if (text.length <= MAX_DOCUMENT) return { text, whole: true };
   const entries = Object.entries(doc).map(([key, value]) => {
     const size = stringify(value).length;
     return [key, size > 1000 && key !== '_id' ? `… (${size})` : value] as const;
   });
-  return stringify(Object.fromEntries(entries));
+  const short = stringify(Object.fromEntries(entries));
+  return { text: short, whole: short === text };
 }
 
 export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Omit<DocumentAccess, 'stream' | 'affected' | 'batch' | 'load' | 'explain' | 'files' | 'upload' | 'download' | 'updateFile' | 'removeFiles' | 'orphans' | 'serverStatus' | 'operations' | 'killOperation' | 'accounts' | 'roles' | 'manageAccount' | 'trash' | 'configureTrash' | 'restoreTrash' | 'purgeTrash' | 'dump' | 'restore'> {
@@ -149,10 +150,10 @@ export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Omit
     docs ??= await collection.find(filter, options).sort(sort).skip(query.offset).limit(query.limit + 1).toArray();
     const page = docs.slice(0, query.limit);
     const hasMore = docs.length > query.limit;
-    const documents = page.map(shorten);
+    const shown = page.map(shorten);
     return {
-      documents,
-      keys: page.map((d, i) => (d._id === undefined || documents[i] !== stringify(d) ? null : idKey(d._id))),
+      documents: shown.map((s) => s.text),
+      keys: page.map((d, i) => (d._id === undefined || !shown[i]!.whole ? null : idKey(d._id))),
       hasMore,
       ...(keyset && hasMore && page.at(-1)?._id !== undefined ? { next: EJSON.stringify({ v: page.at(-1)!._id }, { relaxed: false }) } : {}),
     };
@@ -335,7 +336,7 @@ export function mongoTree(run: Run, interruptible: Run, timeoutMs: number): Omit
               truncated = true;
               break;
             }
-            documents.push(shorten(doc));
+            documents.push(shorten(doc).text);
           }
           return { documents, truncated };
         }),

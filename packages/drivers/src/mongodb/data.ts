@@ -4,7 +4,7 @@ import type { Collection, Document, MongoClient } from 'mongodb';
 import type { Filter, Values } from '@ologicdb/shared';
 import { DataError, type DataAccess, type RawPage } from '../types';
 import type { Run } from './client';
-import { cellValue, parseDocument, parseValue, stringify } from './ejson';
+import { cellValue, parseDocument, parseValue, stringify, toPlain } from './ejson';
 import { inferColumns } from './index';
 import { discard } from './trash';
 
@@ -51,14 +51,14 @@ export function parseKey(key: Values): Document {
 export function toPage(docs: Document[], limit: number): RawPage {
   const page = docs.slice(0, limit);
   // Les valeurs de la grille sont celles qu'on lira dans l'éditeur.
-  const plain = page.map((d) => JSON.parse(stringify(d)) as Record<string, unknown>);
+  const plain = page.map((d) => toPlain(d) as Record<string, unknown>);
   const columns = inferColumns(page).map((col) => ({ name: col.name, type: col.type, readOnly: col.name === '_id' }));
   return {
     columns,
     rows: plain.map((doc) => columns.map((col) => cellValue(doc[col.name]))),
     rowKeys: page.map((d) => (d._id === undefined ? null : idKey(d._id))),
     hasMore: docs.length > limit,
-    documents: page.map((d) => stringify(d)),
+    documents: plain.map((doc) => JSON.stringify(doc, null, 2)),
   };
 }
 

@@ -1,4 +1,4 @@
-import type { Filter, FilterOp, ObjectDescription, Values } from '@ologicdb/shared';
+import type { Filter, FilterOp, ObjectDescription, Sort, Values } from '@ologicdb/shared';
 import { DataError, type DataAccess, type ImportRow, type ObjectRef, type RawValue } from './types';
 
 export type Param = string | number | boolean | null;
@@ -42,6 +42,8 @@ export interface Sql {
   /** Enveloppe un INSERT d'import (MSSQL : colonnes d'identité). */
   importWrapper?(exec: Exec, ref: ObjectRef, columns: string[]): Promise<(insert: string) => string>;
   describe(exec: Exec, ref: ObjectRef): Promise<ObjectDescription>;
+  /** Les lignes d'une lecture, par paquets non vides, au rythme de qui les consomme. */
+  cursor?(database: string, statement: string, params: Param[]): AsyncGenerator<Record<string, unknown>[], void, undefined>;
 }
 
 const BINARY = /blob|binary|bytea|bit varying|geometry|geography|rowversion|timestamp$/i;
@@ -64,7 +66,7 @@ export function clause(d: Dialect, expression: string, op: FilterOp, value = '',
   return `${expression} ${{ eq: '=', neq: '<>', lt: '<', lte: '<=', gt: '>', gte: '>=' }[op]} ${bind(value)}`;
 }
 
-export function sqlData({ dialect: d, session, transaction, describe }: Sql): DataAccess {
+export function sqlData({ dialect: d, session, transaction, describe, cursor }: Sql): DataAccess {
   /** Seuls les noms de colonnes connus du catalogue entrent dans le SQL. */
   function known(description: ObjectDescription, name: string): Column {
     const column = description.columns.find((c) => c.name === name);
@@ -100,30 +102,66 @@ export function sqlData({ dialect: d, session, transaction, describe }: Sql): Da
     if (affected !== 1) throw new DataError(affected ? 'not_editable' : 'row_not_found');
   }
 
+  /** La lecture d'une table, filtrée et triée. */
+  function selection(description: ObjectDescription, filters: Filter[], sort: Sort[]) {
+    const key = rowKey(description);
+    const params: Param[] = [];
+    const clause = where(description, filters, params);
+    const sorted = sort.map((s) => `${d.quote(known(description, s.column).name)} ${s.dir}`);
+    // La clé départage les ex æquo : sans cela la pagination peut répéter ou sauter des lignes.
+    const tail = key.filter((c) => !sort.some((s) => s.column === c)).map((c) => d.quote(c));
+    // Alias neutres : un tri sur une colonne convertie doit porter sur la valeur d'origine, pas sur son texte.
+    const select = description.columns.map((c, i) => `${d.select?.(d.quote(c.name), c.type) ?? d.quote(c.name)} as ${d.quote(`_o${i}`)}`);
+    return { key, params, clause, select: select.join(', '), order: [...sorted, ...tail].join(', ') };
+  }
+
+  const decode = (columns: ObjectDescription['columns'], rows: Record<string, unknown>[]) =>
+    rows.map((row) =>
+      columns.map((c, i) => {
+        const value = row[`_o${i}`];
+        if (value === null || value === undefined) return null;
+        return d.decode ? d.decode(value, c) : (value as RawValue);
+      }),
+    );
+
+  const stream: DataAccess['export'] = cursor && (async (ref, { filters, sort, limit }) => {
+    const plan = await session(ref.database, false, async (exec) => {
+      const description = await describe(exec, ref);
+      const { params, clause, select, order } = selection(description, filters, sort);
+      const from = `from ${d.table(ref)}${clause}`;
+      const beyond = await exec(`select 1 as ${d.quote('x')} ${from}${d.paginate('', 1, limit)}`, params);
+      return {
+        columns: description.columns,
+        statement: `select ${select} ${from}${d.paginate(order, limit, 0)}`,
+        params,
+        truncated: beyond.rows.length > 0,
+      };
+    });
+    const batches = cursor(ref.database, plan.statement, plan.params);
+    // Le premier paquet est lu d'avance : un refus du serveur répond encore par une erreur.
+    const first = await batches.next();
+    return {
+      columns: plan.columns.map((c) => c.name),
+      truncated: plan.truncated,
+      rows: (async function* () {
+        try {
+          for (let next = first; !next.done; next = await batches.next()) yield decode(plan.columns, next.value);
+        } finally {
+          await batches.return(undefined);
+        }
+      })(),
+    };
+  });
+
   return {
+    ...(stream ? { export: stream } : {}),
     browse: (ref, { filters, sort, limit, offset }) =>
       session(ref.database, false, async (exec) => {
         const description = await describe(exec, ref);
         const { columns } = description;
-        const key = rowKey(description);
-        const params: Param[] = [];
-        const clause = where(description, filters, params);
-        const sorted = sort.map((s) => `${d.quote(known(description, s.column).name)} ${s.dir}`);
-        // La clé départage les ex æquo : sans cela la pagination peut répéter ou sauter des lignes.
-        const tail = key.filter((c) => !sort.some((s) => s.column === c)).map((c) => d.quote(c));
-        // Alias neutres : un tri sur une colonne convertie doit porter sur la valeur d'origine, pas sur son texte.
-        const select = columns.map((c, i) => `${d.select?.(d.quote(c.name), c.type) ?? d.quote(c.name)} as ${d.quote(`_o${i}`)}`);
-        const { rows } = await exec(
-          `select ${select.join(', ')} from ${d.table(ref)}${clause}${d.paginate([...sorted, ...tail].join(', '), limit + 1, offset)}`,
-          params,
-        );
-        const decoded = rows.slice(0, limit).map((row) =>
-          columns.map((c, i) => {
-            const value = row[`_o${i}`];
-            if (value === null || value === undefined) return null;
-            return d.decode ? d.decode(value, c) : (value as RawValue);
-          }),
-        );
+        const { key, params, select, clause, order } = selection(description, filters, sort);
+        const { rows } = await exec(`select ${select} from ${d.table(ref)}${clause}${d.paginate(order, limit + 1, offset)}`, params);
+        const decoded = decode(columns, rows.slice(0, limit));
         return {
           columns: columns.map((c) => ({ name: c.name, type: c.type, readOnly: d.readOnly?.(c) ?? BINARY.test(c.type) })),
           rows: decoded,
