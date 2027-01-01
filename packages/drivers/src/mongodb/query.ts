@@ -4,7 +4,7 @@ import { cancellable } from '../run';
 import { DataError, type QueryAccess, type RawSet, type RunOptions } from '../types';
 import type { Run } from './client';
 import { toMongoFilter } from './data';
-import { cellValue, parse as parseJson, stringify } from './ejson';
+import { cellValue, parse as parseJson, stringify, toPlain } from './ejson';
 import { assertSafe, assertSafeCommand, NO_RIGHTS } from './guard';
 import { inferColumns } from './index';
 
@@ -14,7 +14,7 @@ const FIELD_SAMPLE = 20;
 
 /** Valeurs de grille à partir des documents, avec les colonnes dans l'ordre demandé. */
 function toSet(docs: Document[], truncated: boolean, names?: string[], keys = names): RawSet {
-  const plain = docs.map((d) => JSON.parse(stringify(d)) as Record<string, unknown>);
+  const plain = docs.map((d) => toPlain(d) as Record<string, unknown>);
   const fields = keys ?? inferColumns(docs).map((c) => c.name);
   return {
     columns: names ?? fields,

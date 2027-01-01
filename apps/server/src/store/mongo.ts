@@ -14,6 +14,11 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
   try {
     await client.connect();
     await client.db(database).collection('users').createIndex({ usernameKey: 1 }, { unique: true });
+    const indexes: [string, Record<string, 1 | -1>][] = [
+      ['sessions', { userId: 1 }], ['sessions', { expiresAt: 1 }], ['queries', { userId: 1, connectionId: 1, at: -1, seq: -1 }],
+      ['queries', { connectionId: 1 }], ['audit', { at: -1, _id: -1 }],
+    ];
+    for (const [collection, keys] of indexes) await client.db(database).collection(collection).createIndex(keys);
   } catch (err) {
     await client.close().catch(() => {});
     throw err;
