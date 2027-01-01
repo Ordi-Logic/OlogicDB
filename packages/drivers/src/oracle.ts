@@ -5,6 +5,7 @@ import { sqlBuilder } from './builder';
 import { groupBy } from './group';
 import { oracleBackup } from './oracleBackup';
 import { explainable, oraclePlan, type OraclePlanRow } from './plan';
+import { drainServer, reuse } from './pool';
 import { cancellable, collector, numberOrNull, queryTimeout, sessionId, toTables } from './run';
 import { readSchema, type CatalogObject } from './schema';
 import { sqlData, sqlImport, type Dialect, type Exec, type Param, type Sql } from './sql';
@@ -292,7 +293,16 @@ export function oracle(config: ConnectionConfig): Adapter {
     }
   }
 
-  const session: Sql['session'] = (database, write, fn) => open(database, (c) => fn(executor(c, write)));
+  const session: Sql['session'] = (database, write, fn) => {
+    const use = (c: oracledb.Connection) => fn(executor(c, write));
+    if (write) return open(database, use);
+    const pooled = {
+      open: () => connect(database),
+      alive: (c: oracledb.Connection) => c.ping(),
+      close: (c: oracledb.Connection) => c.close(),
+    };
+    return reuse(config, database, pooled, use);
+  };
 
   const transaction: Sql['transaction'] = (database, fn) =>
     open(database, async (connection) => {
@@ -557,8 +567,11 @@ export function oracle(config: ConnectionConfig): Adapter {
         ),
       ),
 
-    test: () =>
-      run(async (q) => (await q<{ v: string }>('select version_full as "v" from product_component_version where rownum = 1'))[0]!.v),
+    // Une connexion gardée ne dirait rien d'un mot de passe changé depuis.
+    test: async () => {
+      await drainServer(config);
+      return run(async (q) => (await q<{ v: string }>('select version_full as "v" from product_component_version where rownum = 1'))[0]!.v);
+    },
 
     listDatabases: () =>
       run(async (q) =>

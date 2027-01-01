@@ -4,7 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
 import Fastify, { type FastifyError, type FastifyServerOptions } from 'fastify';
 import { ZodError } from 'zod';
-import { closeMongoClients } from '@ologicdb/drivers';
+import { closeMongoClients, closeSqlPools } from '@ologicdb/drivers';
 import { currentUser } from './auth';
 import type { AppContext } from './context';
 import { HttpError } from './errors';
@@ -84,7 +84,7 @@ export async function buildApp(ctx: AppContext, options: { logger?: boolean | { 
   );
 
   app.addHook('onClose', async () => {
-    await closeMongoClients();
+    await Promise.all([closeMongoClients(), closeSqlPools()]);
     await ctx.store?.close();
   });
   return app;

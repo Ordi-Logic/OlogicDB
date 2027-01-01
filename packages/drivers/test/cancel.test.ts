@@ -93,10 +93,20 @@ describe.each(targets)('abandon du constructeur $engine', ({ engine, config, dat
     const started = Date.now();
     await expect(db.build(database, spec, { maxRows: 10, signal: abort.signal })).rejects.toMatchObject({ code: 'cancelled' });
     expect(Date.now() - started).toBeLessThan(10_000);
+    await stopped();
+  });
+
+  it.runIf(enabled)('arrête aussi la requête au dépassement du délai', { timeout: 30_000 }, async () => {
+    const short = createAdapter({ ...config, timeoutMs: 1500 });
+    await expect(short.build(database, spec, { maxRows: 10 })).rejects.toThrow();
+    await stopped();
+  });
+
+  async function stopped() {
     if (engine === 'sqlite') return;
     const running = async () => (await db.server!.sessions()).filter((s) => /cancel_t/i.test(s.query)).length;
     await expect.poll(running, { timeout: 10_000 }).toBe(0);
-  });
+  }
 });
 
 describe.runIf(IT)('écriture touchant plusieurs lignes (héritage postgres)', () => {

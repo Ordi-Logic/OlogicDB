@@ -4,6 +4,7 @@ import { sqlBuilder } from './builder';
 import { cancellable, collector, numberOrNull, sessionId, toTables } from './run';
 import { sqlAdmin } from './adminSql';
 import { explainable, postgresPlan } from './plan';
+import { drainServer, reuse } from './pool';
 import { postgresBackup } from './sqlBackup';
 import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
@@ -156,7 +157,14 @@ export function postgres(config: ConnectionConfig): Adapter {
     return { rows: result.rows, affected: result.rowCount ?? 0 };
   };
 
-  const session = <T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>) => withClient(database, (client) => fn(executor(client)));
+  const pooled = {
+    alive: (client: pg.Client) => client.query('select 1'),
+    close: (client: pg.Client) => client.end(),
+  };
+  const session = <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => {
+    const use = (client: pg.Client) => fn(executor(client));
+    return write ? withClient(database, use) : reuse(config, database, { ...pooled, open: () => connect(database) }, use);
+  };
 
   function run<T>(database: string, fn: (q: <R>(sql: string, params?: Param[]) => Promise<R[]>) => Promise<T>) {
     return session(database, false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
@@ -308,7 +316,11 @@ export function postgres(config: ConnectionConfig): Adapter {
         ),
       ),
 
-    test: () => run('', async (q) => (await q<{ v: string }>("select current_setting('server_version') v"))[0]!.v),
+    // Une connexion gardée ne dirait rien d'un mot de passe changé depuis.
+    test: async () => {
+      await drainServer(config);
+      return run('', async (q) => (await q<{ v: string }>("select current_setting('server_version') v"))[0]!.v);
+    },
 
     listDatabases: () =>
       run('', async (q) =>

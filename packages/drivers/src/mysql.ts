@@ -5,6 +5,7 @@ import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { sqlAdmin } from './adminSql';
 import { explainable, mysqlPlan } from './plan';
+import { drainServer, reuse } from './pool';
 import { mysqlBackup } from './sqlBackup';
 import { readSchema, type CatalogObject } from './schema';
 import { inTransaction, sqlData, sqlImport, type Dialect, type Exec, type Param } from './sql';
@@ -162,15 +163,28 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     return conn;
   };
 
+  async function killQuery(conn: mysql.Connection) {
+    const other = await connect();
+    await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
+  }
+
+  /** Le délai du pilote n'abandonne que l'attente : le serveur poursuivrait la requête. */
+  function stopOnTimeout<T>(conn: mysql.Connection, query: Promise<T>): Promise<T> {
+    return query.catch(async (err: { code?: string }) => {
+      if (err.code === 'PROTOCOL_SEQUENCE_TIMEOUT') await killQuery(conn).catch(() => {});
+      throw err;
+    });
+  }
+
   function executor(conn: mysql.Connection, raw: boolean): Exec {
     return async (sql, params = []) => {
-      const [result] = await conn.query({
+      const [result] = await stopOnTimeout(conn, conn.query({
         sql,
         values: params,
         timeout,
         // Les colonnes de la grille sont aliasées _oN ; le catalogue garde les types natifs.
         ...(raw ? { typeCast: (field: mysql.TypeCastField, next: () => unknown) => (field.name.startsWith('_o') ? field.buffer() : next()) } : {}),
-      });
+      }));
       return Array.isArray(result)
         ? { rows: result as Record<string, unknown>[], affected: 0 }
         : { rows: [], affected: result.affectedRows };
@@ -188,19 +202,23 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
 
   /** La requête en cours est tuée par une seconde connexion quand `signal` s'interrompt. */
   function killable<T>(conn: mysql.Connection, signal: AbortSignal | undefined, run: () => Promise<T>) {
-    const cancel = async () => {
-      const other = await connect();
-      await other.query(`kill query ${Number(conn.threadId)}`).finally(() => other.end());
-    };
-    return cancellable(signal, cancel, run);
+    return cancellable(signal, () => killQuery(conn), run);
   }
 
+  const pooled = {
+    open: () => connect(),
+    alive: (conn: mysql.Connection) => conn.ping(),
+    close: (conn: mysql.Connection) => conn.end().catch(() => conn.destroy()),
+  };
+
   const session = <T>(_database: string, write: boolean, fn: (exec: Exec) => Promise<T>, raw = false) =>
-    withConnection(undefined, async (conn) => {
-      // En mode non strict, le serveur tronquerait silencieusement une valeur invalide.
-      if (write) await conn.query("set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')");
-      return fn(executor(conn, raw));
-    });
+    write
+      ? withConnection(undefined, async (conn) => {
+          // En mode non strict, le serveur tronquerait silencieusement une valeur invalide.
+          await conn.query("set session sql_mode = concat(@@sql_mode, ',STRICT_ALL_TABLES')");
+          return fn(executor(conn, raw));
+        })
+      : reuse(config, '', pooled, (conn) => fn(executor(conn, raw)));
 
   function run<T>(fn: (q: <R>(sql: string, params?: Param[]) => Promise<R[]>) => Promise<T>) {
     return session('', false, (exec) => fn(async <R>(sql: string, params: Param[] = []) => (await exec(sql, params)).rows as R[]));
@@ -230,7 +248,7 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
     async run(database, statements) {
       const conn = await connect(database);
       try {
-        for (const statement of statements) await conn.query({ sql: statement, timeout });
+        for (const statement of statements) await stopOnTimeout(conn, conn.query({ sql: statement, timeout }));
       } finally {
         await conn.end().catch(() => conn.destroy());
       }
@@ -267,7 +285,7 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
       const statement = explainable(text);
       // Une seule instruction par requête : le pilote n'active pas `multipleStatements`.
       return withConnection(database, async (conn) => {
-        const [rows] = await killable(conn, signal, () => conn.query({ sql: `explain format=json ${statement}`, timeout }));
+        const [rows] = await killable(conn, signal, () => stopOnTimeout(conn, conn.query({ sql: `explain format=json ${statement}`, timeout })));
         const raw = String(Object.values((rows as Record<string, unknown>[])[0]!)[0]);
         return { nodes: mysqlPlan(JSON.parse(raw)), raw };
       });
@@ -357,7 +375,11 @@ export function mysqlAdapter(config: ConnectionConfig): Adapter {
         ),
       ),
 
-    test: () => run(async (q) => (await q<{ v: string }>('select version() as v'))[0]!.v),
+    // Une connexion gardée ne dirait rien d'un mot de passe changé depuis.
+    test: async () => {
+      await drainServer(config);
+      return run(async (q) => (await q<{ v: string }>('select version() as v'))[0]!.v);
+    },
 
     listDatabases: () =>
       run(async (q) =>

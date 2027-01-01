@@ -5,6 +5,7 @@ import type { ColumnInfo, KeyInfo, ObjectDescription } from '@ologicdb/shared';
 import { groupBy } from './group';
 import { sqlAdmin } from './adminSql';
 import { explainable, mssqlPlan } from './plan';
+import { drainServer, reuse } from './pool';
 import { mssqlBackup } from './mssqlBackup';
 import { readSchema, type CatalogObject } from './schema';
 import { sqlData, sqlImport, type Dialect, type Exec, type Param, type Sql } from './sql';
@@ -180,8 +181,15 @@ export function mssql(config: ConnectionConfig): Adapter {
     }
   }
 
-  const session = <T>(database: string, _write: boolean, fn: (exec: Exec) => Promise<T>) =>
-    withPool(database, (pool) => fn(executor(() => pool.request())));
+  const pooled = {
+    alive: (pool: sql.ConnectionPool) => pool.request().query('select 1'),
+    close: (pool: sql.ConnectionPool) => pool.close(),
+  };
+
+  const session = <T>(database: string, write: boolean, fn: (exec: Exec) => Promise<T>) => {
+    const use = (pool: sql.ConnectionPool) => fn(executor(() => pool.request()));
+    return write ? withPool(database, use) : reuse(config, database, { ...pooled, open: () => connect(database) }, use);
+  };
 
   function executor(request: () => sql.Request): Exec {
     return async (text, params = []) => {
@@ -409,7 +417,11 @@ export function mssql(config: ConnectionConfig): Adapter {
         ),
       ),
 
-    test: () => run('', async (q) => (await q<{ v: string }>("select cast(serverproperty('ProductVersion') as nvarchar(64)) as v"))[0]!.v),
+    // Une connexion gardée ne dirait rien d'un mot de passe changé depuis.
+    test: async () => {
+      await drainServer(config);
+      return run('', async (q) => (await q<{ v: string }>("select cast(serverproperty('ProductVersion') as nvarchar(64)) as v"))[0]!.v);
+    },
 
     listDatabases: () => run('', async (q) => (await q<{ n: string }>('select name as n from sys.databases where state = 0 order by 1')).map((r) => r.n)),
 
