@@ -6,7 +6,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { createGunzip } from 'node:zlib';
 import { BSON } from 'mongodb';
-import { exit, journal, toolOutput } from '../process';
+import { environment, exit, journal, toolOutput } from '../process';
 import { DataError, type ConnectionConfig, type DocumentAccess } from '../types';
 import { target, type Run } from './client';
 
@@ -23,7 +23,7 @@ const binary = (tools: string | undefined, name: 'mongodump' | 'mongorestore') =
 export async function mongoToolsVersion(tools?: string): Promise<string | null> {
   try {
     const run = promisify(execFile);
-    const [dump] = await Promise.all((['mongodump', 'mongorestore'] as const).map((name) => run(binary(tools, name), ['--version'], { timeout: 10_000 })));
+    const [dump] = await Promise.all((['mongodump', 'mongorestore'] as const).map((name) => run(binary(tools, name), ['--version'], { timeout: 10_000, env: environment() })));
     return /version: (\S+)/.exec(dump!.stdout)?.[1] ?? '?';
   } catch {
     return null;
@@ -113,7 +113,7 @@ export function mongoBackup(run: Run, config: ConnectionConfig): Backup {
   return {
     async dump(database, { gzip, tools }) {
       const { args, dispose } = await configured(config);
-      const child = spawn(binary(tools, 'mongodump'), [...args, `--db=${database}`, '--archive', ...(gzip ? ['--gzip'] : [])], { stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(binary(tools, 'mongodump'), [...args, `--db=${database}`, '--archive', ...(gzip ? ['--gzip'] : [])], { env: environment(), stdio: ['ignore', 'pipe', 'pipe'] });
       return toolOutput(child, dispose);
     },
 
@@ -135,7 +135,7 @@ export function mongoBackup(run: Run, config: ConnectionConfig): Backup {
           `--nsInclude=${literal(from)}.*`,
           ...(from === database ? [] : [`--nsFrom=${literal(from)}.*`, `--nsTo=${literal(database)}.*`]),
           ...(replace ? ['--drop'] : []),
-        ], { stdio: ['ignore', 'ignore', 'pipe'] });
+        ], { env: environment(), stdio: ['ignore', 'ignore', 'pipe'] });
         const log = journal(child);
         const code = await exit(child);
         if (code !== 0) throw new DataError('tool_failed', log.error());

@@ -77,6 +77,30 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect(res.statusCode).toBe(403);
     });
 
+    it('refuse un anonyme avant de lire le corps', async () => {
+      // Un corps illisible : refusé à la lecture, il donnerait 400.
+      for (const url of ['/api/connections/x/import', '/api/connections/x/mongo/import', '/api/connections/x/rows']) {
+        const res = await app.inject({ method: 'POST', url, payload: '{', headers: { 'x-ologicdb': '1', 'content-type': 'application/json' } });
+        expect([res.statusCode, res.json().error], url).toEqual([401, 'unauthenticated']);
+      }
+    });
+
+    it('protège aussi une URL encodée', async () => {
+      const res = await app.inject({ method: 'POST', url: '/%61pi/auth/logout', headers: { cookie: admin } });
+      expect(res.statusCode).toBe(403);
+      const status = await app.inject({ method: 'GET', url: '/%61pi/status' });
+      expect(status.headers['cache-control']).toBe('no-store');
+    });
+
+    it('ne croit que le proxy voisin', async () => {
+      const proxied = await buildApp({ ...ctx, env: { ...env, trustProxy: 1 } } as AppContext);
+      let seen = '';
+      proxied.addHook('onResponse', async (req) => void (seen = req.ip));
+      await proxied.inject({ method: 'GET', url: '/api/auth/providers', headers: { 'x-forwarded-for': '6.6.6.6, 10.0.0.2' } });
+      // `proxied` partage le stockage de l'application : le fermer couperait les tests suivants.
+      expect(seen).toBe('10.0.0.2');
+    });
+
     it('authentifie', async () => {
       expect((await login('root', 'mauvais')).status).toBe(401);
       expect((await login('inconnu')).status).toBe(401);

@@ -35,15 +35,17 @@ async function authenticate(ctx: AppContext, req: FastifyRequest, username: stri
 
 export function authRoutes(app: FastifyInstance, ctx: AppContext) {
   const limited = { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } };
-  const browser = { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } };
+  const open = { config: { public: true } };
+  const signIn = { config: { public: true, rateLimit: { max: 10, timeWindow: '1 minute' } } };
+  const browser = { config: { public: true, rateLimit: { max: 30, timeWindow: '1 minute' } } };
 
-  app.get('/api/auth/providers', async (): Promise<AuthProviders> => {
+  app.get('/api/auth/providers', open, async (): Promise<AuthProviders> => {
     const { ldap, oidc } = await loadAuthSettings(ctx);
     if (!(await hasFeature(ctx, 'external-auth'))) return { ldap: false, oidc: null };
     return { ldap: ldap.enabled, oidc: oidc.enabled ? { label: oidc.label } : null };
   });
 
-  app.post('/api/auth/login', limited, async (req, reply) => {
+  app.post('/api/auth/login', signIn, async (req, reply) => {
     const { username, password } = loginSchema.parse(req.body);
     let user: StoredUser | null = null;
     let reason = 'invalid_credentials';
@@ -105,7 +107,7 @@ export function authRoutes(app: FastifyInstance, ctx: AppContext) {
   }
   app.get(OIDC_CALLBACK_PATH, browser, callback);
 
-  app.post('/api/auth/logout', async (req, reply) => {
+  app.post('/api/auth/logout', open, async (req, reply) => {
     await endSession(ctx, req, reply);
     return { ok: true };
   });

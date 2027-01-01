@@ -2,9 +2,10 @@ import { existsSync } from 'node:fs';
 import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import fastifyStatic from '@fastify/static';
-import Fastify, { type FastifyError } from 'fastify';
+import Fastify, { type FastifyError, type FastifyServerOptions } from 'fastify';
 import { ZodError } from 'zod';
 import { closeMongoClients } from '@ologicdb/drivers';
+import { currentUser } from './auth';
 import type { AppContext } from './context';
 import { HttpError } from './errors';
 import { licenseRoutes } from './routes/license';
@@ -16,8 +17,23 @@ import { setupRoutes } from './routes/setup';
 import { userRoutes } from './routes/users';
 import { DuplicateError } from './store';
 
+declare module 'fastify' {
+  interface FastifyContextConfig {
+    /** Route d'API ouverte sans session. */
+    public?: boolean;
+  }
+}
+
+/** Sans la chaîne de requête : au retour du SSO, elle porte le code d'autorisation. */
+const serializers = {
+  req: (req: { method: string; url: string; ip: string }) => ({ method: req.method, url: req.url.split('?')[0], remoteAddress: req.ip }),
+};
+
 export async function buildApp(ctx: AppContext, options: { logger?: boolean | { level: string } } = {}) {
-  const app = Fastify({ logger: options.logger ?? false, trustProxy: ctx.env.trustProxy, bodyLimit: 1024 * 1024 });
+  const logger: FastifyServerOptions['logger'] = options.logger ? { ...(options.logger === true ? {} : options.logger), serializers } : false;
+  // Jamais `true` : le début de X-Forwarded-For est écrit par le client. Fastify refuse un simple nombre de sauts.
+  const hops = ctx.env.trustProxy;
+  const app = Fastify({ logger, trustProxy: hops > 0 ? (_address: string, hop: number) => hop < hops : false, bodyLimit: 1024 * 1024 });
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
 
@@ -27,11 +43,16 @@ export async function buildApp(ctx: AppContext, options: { logger?: boolean | { 
       'referrer-policy': 'same-origin',
       'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'",
     });
-    if (req.url.startsWith('/api/')) {
+    // La route choisie, et non l'URL reçue : `/%61pi/…` atteint aussi l'API.
+    const route = req.routeOptions.url;
+    const api = !!route?.startsWith('/api/');
+    if (api || req.url.startsWith('/api/')) {
       reply.header('cache-control', 'no-store');
       // Anti-CSRF : un autre site ne peut pas ajouter cet en-tête sans accord CORS, que nous ne donnons pas.
       if (!['GET', 'HEAD'].includes(req.method) && req.headers['x-ologicdb'] !== '1') throw new HttpError(403, 'csrf');
     }
+    // Avant la lecture du corps : un anonyme ne doit pas pouvoir faire analyser des mégaoctets.
+    if (api && !req.routeOptions.config.public && !(await currentUser(ctx, req))) throw new HttpError(401, 'unauthenticated');
   });
 
   app.setErrorHandler((err: FastifyError, req, reply) => {

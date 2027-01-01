@@ -10,7 +10,8 @@ export interface Env {
   /** Dossiers dans lesquels les connexions SQLite peuvent ouvrir des fichiers. */
   sqliteDirs: string[];
   secureCookie: boolean;
-  trustProxy: boolean;
+  /** Nombre de proxys de confiance devant le serveur ; 0 : aucun. */
+  trustProxy: number;
   webDir: string;
   /** Dossier de mongodump et mongorestore ; sinon, ceux du PATH. */
   mongoTools?: string;
@@ -30,7 +31,7 @@ export function loadEnv(vars: NodeJS.ProcessEnv = process.env): Env {
       path.resolve(d),
     ),
     secureCookie: vars.OLOGICDB_SECURE_COOKIE === '1',
-    trustProxy: vars.OLOGICDB_TRUST_PROXY === '1',
+    trustProxy: /^[1-9]$/.test(vars.OLOGICDB_TRUST_PROXY ?? '') ? Number(vars.OLOGICDB_TRUST_PROXY) : 0,
     webDir: path.join(ROOT, 'apps/web/dist'),
     mongoTools: vars.OLOGICDB_MONGO_TOOLS || undefined,
     sqlTools: vars.OLOGICDB_SQL_TOOLS || undefined,

@@ -249,7 +249,7 @@ Elles peuvent aussi être écrites dans un fichier `.env` à la racine du dépô
 | `OLOGICDB_SECRET` | fichier `secret.key` | clé maître (32 octets en base64) |
 | `OLOGICDB_SQLITE_DIRS` | `<data>/sqlite` | dossiers dont les fichiers SQLite peuvent être ouverts |
 | `OLOGICDB_SECURE_COOKIE` | désactivé | `1` : cookie réservé à HTTPS |
-| `OLOGICDB_TRUST_PROXY` | désactivé | `1` : faire confiance aux en-têtes du proxy |
+| `OLOGICDB_TRUST_PROXY` | désactivé | nombre de proxys placés devant OlogicDB (`1` en général), pour lire l'adresse réelle dans leurs en-têtes |
 | `OLOGICDB_MONGO_TOOLS` | PATH | dossier de `mongodump` et `mongorestore` |
 | `OLOGICDB_SETUP_TOKEN` | aléatoire | jeton d'installation imposé |
 | `OLOGICDB_LICENSING` | activé | `off` : aucun envoi au service de licences |
