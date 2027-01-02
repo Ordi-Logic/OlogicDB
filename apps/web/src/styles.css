@@ -385,3 +385,76 @@ tr.disabled td:not(.actions) { color: var(--muted); }
 .flush .split-bottom > .result ~ .result { border-top: 1px solid var(--border); }
 .flush .split-bottom > pre { margin: 8px 12px; }
 .flush .split-bottom > .success { margin: 8px 12px; }
+
+/* Rapports */
+.report-wizard { display: flex; flex-direction: column; gap: 12px; }
+.report-wizard h2 { margin-left: 8px; }
+.report-wizard fieldset > legend { font-weight: 600; }
+.report-column .name { min-width: 180px; }
+.report-layout { display: flex; flex-direction: column; gap: 10px; max-width: 520px; }
+
+/* La feuille reste claire : c'est le papier. */
+.report-paper { color-scheme: light; align-self: center; width: 100%; max-width: 8.5in; padding: 0.55in 0.5in; background: #fff; color: #191919; border: 1px solid var(--border); border-radius: 4px; box-shadow: var(--shadow); overflow-x: auto; }
+.report-paper.a4 { max-width: 210mm; }
+.report-paper.letter.landscape { max-width: 11in; }
+.report-paper.a4.landscape { max-width: 297mm; }
+.report-paper header { margin-bottom: 16px; border-bottom: 2px solid #191919; padding-bottom: 8px; }
+.report-paper h1 { margin: 0; font-size: 1.4rem; }
+.report-paper header p { margin: 2px 0; }
+.report-paper small, .report-paper figcaption { color: #666; }
+.report-paper table { width: 100%; background: none; font-size: 12px; }
+.report-paper th, .report-paper td { border: 0; border-bottom: 1px solid #e0e0e0; padding: 3px 8px; vertical-align: top; color: inherit; background: none; }
+.report-paper thead th { border-bottom: 1.5px solid #191919; color: #444; text-align: left; }
+.report-paper th.number, .report-paper td.number { text-align: right; font-variant-numeric: tabular-nums; }
+.report-paper tbody tr:hover { background: none; }
+.report-paper tr.group th { padding-top: 10px; text-align: left; font-size: 12.5px; border-bottom-color: #999; }
+.report-paper tr.group.level-1 th { padding-left: 22px; }
+.report-paper tr.group.level-2 th { padding-left: 36px; }
+.report-paper tr.leaf th { font-weight: 400; text-align: left; }
+.report-paper tr.leaf.level-1 th { padding-left: 22px; }
+.report-paper tr.leaf.level-2 th { padding-left: 36px; }
+.report-paper tr.subtotal th, .report-paper tr.subtotal td { font-weight: 600; background: #f5f5f5; text-align: left; }
+.report-paper tr.grand-total th, .report-paper tr.grand-total td { font-weight: 700; border-top: 2px solid #191919; text-align: left; }
+.report-paper tr.subtotal td.number, .report-paper tr.grand-total td.number { text-align: right; }
+.report-paper .loose { margin-left: 14px; font-weight: 400; }
+.report-paper tfoot td { border: 0; padding-top: 10px; color: #666; }
+.report-note { color: #666; font-size: 12px; }
+
+/* Graphiques : les valeurs sont écrites, la couleur ne porte rien à elle seule. */
+.report-chart { margin: 0 0 16px; break-inside: avoid; }
+.report-chart figcaption { margin-bottom: 6px; font-weight: 600; }
+.report-chart svg { display: block; width: 100%; height: auto; }
+.report-chart text { fill: #191919; font-size: 11px; }
+.report-chart .bar, .report-chart .dot { fill: #257de0; }
+.report-chart .dot { stroke: #fff; stroke-width: 2; }
+.report-chart .line { fill: none; stroke: #257de0; stroke-width: 2; }
+.report-chart .axis { stroke: #b0b0b0; stroke-width: 1; }
+.report-chart.pie { display: grid; grid-template-columns: minmax(0, 220px) minmax(0, 1fr); gap: 6px 20px; align-items: center; }
+.report-chart.pie figcaption { grid-column: 1 / -1; margin: 0; }
+.report-chart.pie ul { list-style: none; margin: 0; padding: 0; font-size: 12px; }
+.report-chart .slice { stroke: #fff; stroke-width: 2; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
+.slice-0 { fill: #257de0; background: #257de0; }
+.slice-1 { fill: #f47230; background: #f47230; }
+.slice-2 { fill: #00b894; background: #00b894; }
+.slice-3 { fill: #f2a600; background: #f2a600; }
+.slice-4 { fill: #ee7fac; background: #ee7fac; }
+.slice-5 { fill: #008a17; background: #008a17; }
+.slice-6 { fill: #6a4ce2; background: #6a4ce2; }
+.slice-7 { fill: #ec4647; background: #ec4647; }
+
+/* Impression : seulement la feuille du rapport affiché. */
+@media print {
+  :root:has(.reports-page:not([hidden]) .report-paper) {
+    color-scheme: light;
+    body { background: #fff; color: #191919; }
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .shell { display: block; height: auto; }
+    .shell > aside, .shell > .resizer, .tabs, .no-print { display: none !important; }
+    main, .page.reports-page, .report-wizard { display: block; overflow: visible; padding: 0; }
+    .report-paper { max-width: none; padding: 0; border: 0; box-shadow: none; overflow: visible; }
+    .report-paper thead { display: table-header-group; }
+    .report-paper tr { break-inside: avoid; }
+    .report-paper tr.group { break-after: avoid; }
+  }
+}

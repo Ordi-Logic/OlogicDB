@@ -37,6 +37,15 @@ describe.each(stores)('API avec configuration $type', (store) => {
     const db = new Database(path.join(sqliteDir, 'shop.db'));
     db.exec('create table product (id integer primary key, label text)');
     db.close();
+    const sales = new Database(path.join(sqliteDir, 'ventes.db'));
+    sales.exec(`create table client (id integer primary key, nom text);
+      create table vente (client_id integer, montant decimal(10,2), jour date);
+      insert into client values (1, 'Ana'), (2, 'Bo');
+      insert into vente values (1, 0.10, '2026-01-05'), (1, 0.20, '2026-02-05'), (2, 5, '2026-04-05')`);
+    sales.close();
+    const regions = new Database(path.join(sqliteDir, 'regions.db'));
+    regions.exec("create table region (client integer, region text); insert into region values (1, 'Est')");
+    regions.close();
     ctx = createContext(env, vault, null, 'jeton', testPublicKey);
     app = await buildApp(ctx);
   });
@@ -281,6 +290,57 @@ describe.each(stores)('API avec configuration $type', (store) => {
       expect(res.body.text).toContain('from "product" t0');
       const star = { ...spec, columns: [{ table: 0, column: '*' }] };
       expect((await call('POST', `/api/connections/${connectionId}/build`, { db: 'main', spec: star }, reader)).body.error).toBe('invalid_input');
+    });
+
+    it('produit un rapport entre deux connexions, sous licence et avec les droits', async () => {
+      const add = async (name: string, file: string, userIds: string[]) =>
+        (await call('POST', '/api/connections', { name, engine: 'sqlite', file, userIds }, admin)).body.id as string;
+      const ventes = await add('Ventes', 'ventes.db', [readerId]);
+      const regions = await add('Régions', 'regions.db', []);
+      const column = (source: number, name: string) => ({ source, column: name, label: name, format: 'auto' });
+      const single = {
+        sources: [{ connectionId: ventes, db: 'main', name: 'client' }, { connectionId: ventes, db: 'main', name: 'vente' }],
+        joins: [{ type: 'inner', on: [{ left: { source: 0, column: 'id' }, right: 'client_id' }] }],
+        columns: [column(1, 'montant')],
+        filters: [{ source: 1, column: 'jour', op: 'lt', value: '2026-03-01' }],
+        groups: [{ ...column(0, 'nom'), dir: 'asc' }],
+        measures: [{ ...column(1, 'montant'), fn: 'sum' }],
+        sort: [], summaryOnly: false, title: 'Ventes', subtitle: '', footer: '', paper: 'letter', landscape: false, currency: 'CAD',
+      };
+      const run = (spec: object, cookie: string) => call('POST', '/api/reports/run', { spec }, cookie);
+      const res = await run(single, reader);
+      expect(res.body.root.values).toEqual(['0.3']);
+      expect(res.body.root.groups.map((g: { key: string }) => g.key)).toEqual(['Ana']);
+
+      const federated = {
+        ...single,
+        sources: [...single.sources, { connectionId: regions, db: 'main', name: 'region' }],
+        joins: [...single.joins, { type: 'left', on: [{ left: { source: 0, column: 'id' }, right: 'client' }] }],
+        columns: [column(0, 'nom'), column(2, 'region')],
+        filters: [],
+      };
+      // Une connexion non attribuée est refusée, même sous licence.
+      expect((await run(federated, reader)).body).toMatchObject({ error: 'report_source_missing' });
+      const all = await run(federated, admin);
+      expect(all.body.root.values).toEqual(['5.3']);
+      expect(all.body.root.groups[1].rows).toEqual([['Bo', null]]);
+
+      await ctx.repo().saveSetting('license', '');
+      expect((await run(federated, admin)).status).toBe(402);
+      expect((await run(single, admin)).status).toBe(200);
+      await ctx.repo().saveSetting('license', testLicense());
+      expect((await run({ ...single, joins: [] }, admin)).body.error).toBe('invalid_input');
+      expect((await run({ ...single, columns: [column(1, 'absente')] }, admin)).body.error).toBe('invalid_column');
+
+      const saved = (await call('POST', '/api/reports', { name: 'Mensuel', spec: single }, reader)).body;
+      expect((await call('PUT', `/api/reports/${saved.id}`, { name: 'Trimestriel', spec: single }, reader)).body.name).toBe('Trimestriel');
+      expect((await call('PUT', `/api/reports/${saved.id}`, { name: 'Volé', spec: single }, admin)).status).toBe(404);
+      await call('DELETE', `/api/reports/${saved.id}`, undefined, admin);
+      expect((await call('GET', '/api/reports', undefined, admin)).body).toEqual([]);
+      expect((await call('GET', '/api/reports', undefined, reader)).body.map((r: { name: string }) => r.name)).toEqual(['Trimestriel']);
+      await call('DELETE', `/api/reports/${saved.id}`, undefined, reader);
+      expect((await call('GET', '/api/reports', undefined, reader)).body).toEqual([]);
+      for (const id of [ventes, regions]) await call('DELETE', `/api/connections/${id}`, undefined, admin);
     });
 
     it('garde un historique borné et des requêtes privées', async () => {

@@ -1,6 +1,6 @@
 import type { AuditEntry } from '@ologicdb/shared';
 import { MongoClient } from 'mongodb';
-import { DuplicateError, HISTORY_MAX, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredQuery, type StoredUser } from './types';
+import { DuplicateError, HISTORY_MAX, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredQuery, type StoredReport, type StoredUser } from './types';
 
 type UserDoc = StoredUser & { _id: string; usernameKey: string };
 type ConnectionDoc = StoredConnection & { _id: string };
@@ -16,7 +16,7 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     await client.db(database).collection('users').createIndex({ usernameKey: 1 }, { unique: true });
     const indexes: [string, Record<string, 1 | -1>][] = [
       ['sessions', { userId: 1 }], ['sessions', { expiresAt: 1 }], ['queries', { userId: 1, connectionId: 1, at: -1, seq: -1 }],
-      ['queries', { connectionId: 1 }], ['audit', { at: -1, _id: -1 }],
+      ['queries', { connectionId: 1 }], ['reports', { userId: 1 }], ['audit', { at: -1, _id: -1 }],
     ];
     for (const [collection, keys] of indexes) await client.db(database).collection(collection).createIndex(keys);
   } catch (err) {
@@ -30,6 +30,7 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
   const audit = db.collection<AuditEntry>('audit');
   const settings = db.collection<{ _id: string; value: string }>('settings');
   const queries = db.collection<StoredQuery & { _id: string; seq: number }>('queries');
+  const reports = db.collection<StoredReport & { _id: string }>('reports');
   // Départage les requêtes d'une même milliseconde.
   let seq = 0;
 
@@ -57,6 +58,7 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     async deleteUser(id) {
       await sessions.deleteMany({ userId: id });
       await queries.deleteMany({ userId: id });
+      await reports.deleteMany({ userId: id });
       await connections.updateMany({}, { $pull: { userIds: id } });
       await users.deleteOne({ _id: id });
     },
@@ -103,6 +105,15 @@ export async function mongoRepository(uri: string, database: string): Promise<Co
     },
     async deleteQuery(userId, id) {
       await queries.deleteOne({ _id: id, userId });
+    },
+
+    listReports: async (userId) =>
+      (await reports.find({ userId }, { projection: { _id: 0 } }).toArray()).sort((a, b) => a.name.localeCompare(b.name)),
+    async saveReport(r) {
+      await reports.replaceOne({ _id: r.id }, r, { upsert: true });
+    },
+    async deleteReport(userId, id) {
+      await reports.deleteOne({ _id: id, userId });
     },
 
     async addAudit(entry) {

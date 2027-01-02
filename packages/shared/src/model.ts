@@ -172,6 +172,91 @@ export interface BuilderSpec {
   limit: number;
 }
 
+export const REPORT_AGGREGATES = ['sum', 'count', 'countDistinct', 'avg', 'min', 'max'] as const;
+export type ReportAggregate = (typeof REPORT_AGGREGATES)[number];
+export const DATE_BUCKETS = ['day', 'month', 'quarter', 'year'] as const;
+export type DateBucket = (typeof DATE_BUCKETS)[number];
+export const REPORT_FORMATS = ['auto', 'number', 'currency', 'date'] as const;
+export type ReportFormat = (typeof REPORT_FORMATS)[number];
+export const CHART_TYPES = ['bar', 'line', 'pie'] as const;
+export type ChartType = (typeof CHART_TYPES)[number];
+export const PAPER_SIZES = ['letter', 'a4'] as const;
+export const CURRENCIES = ['CAD', 'USD', 'EUR'] as const;
+export const REPORT_MAX_SOURCES = 10;
+export const REPORT_MAX_GROUPS = 3;
+/** Lignes lues dans une source, après ses filtres. Au-delà, le rapport est refusé, jamais coupé. */
+export const REPORT_MAX_SOURCE_ROWS = 100_000;
+export const REPORT_MAX_JOINED_ROWS = 200_000;
+/** Lignes de détail affichées, et aussi nombre de groupes. */
+export const REPORT_MAX_DETAIL_ROWS = 10_000;
+
+export interface ReportSource {
+  connectionId: string;
+  db: string;
+  schema?: string;
+  name: string;
+}
+/** `source` est la position dans `sources`. */
+export interface ReportRef {
+  source: number;
+  column: string;
+}
+/** `joins[i]` rattache la source i + 1 à l'une des précédentes. */
+export interface ReportJoin {
+  type: 'inner' | 'left';
+  on: { left: ReportRef; right: string }[];
+}
+export interface ReportColumn extends ReportRef {
+  label: string;
+  format: ReportFormat;
+}
+export interface ReportGroup extends ReportColumn {
+  bucket?: DateBucket;
+  dir: 'asc' | 'desc';
+}
+/** `column: '*'` avec `count` compte les lignes. */
+export interface ReportMeasure extends ReportColumn {
+  fn: ReportAggregate;
+}
+export interface ReportSpec {
+  sources: ReportSource[];
+  joins: ReportJoin[];
+  columns: ReportColumn[];
+  filters: (ReportRef & { op: FilterOp; value?: string })[];
+  groups: ReportGroup[];
+  measures: ReportMeasure[];
+  /** Tri du détail ; `column` désigne une colonne de `columns`. */
+  sort: { column: number; dir: 'asc' | 'desc' }[];
+  summaryOnly: boolean;
+  title: string;
+  subtitle: string;
+  footer: string;
+  paper: (typeof PAPER_SIZES)[number];
+  landscape: boolean;
+  currency: (typeof CURRENCIES)[number];
+  /** Sur le premier niveau de groupe ; `measure` désigne un calcul de `measures`. */
+  chart?: { type: ChartType; measure: number };
+}
+/** La racine porte les totaux généraux ; `rows` n'est rempli qu'au dernier niveau. */
+export interface ReportNode {
+  key: Scalar;
+  count: number;
+  /** Un résultat par calcul ; les décimaux exacts sont en texte. */
+  values: Scalar[];
+  groups: ReportNode[];
+  rows: Cell[][];
+}
+export interface ReportResult {
+  root: ReportNode;
+  durationMs: number;
+}
+export interface SavedReport {
+  id: string;
+  name: string;
+  updatedAt: number;
+  spec: ReportSpec;
+}
+
 export interface SavedQuery {
   id: string;
   database: string;
@@ -182,7 +267,7 @@ export interface SavedQuery {
   ok?: boolean;
 }
 
-export const DATA_ACTIONS = ['insert', 'update', 'delete', 'export', 'query', 'import', 'ddl', 'dbuser', 'ai'] as const;
+export const DATA_ACTIONS = ['insert', 'update', 'delete', 'export', 'query', 'import', 'ddl', 'dbuser', 'ai', 'report'] as const;
 export const SECURITY_ACTIONS = ['login', 'login_failed', 'user', 'connection', 'settings'] as const;
 export const AUDIT_CATEGORIES = ['data', 'security'] as const;
 export type AuditAction = (typeof DATA_ACTIONS)[number] | (typeof SECURITY_ACTIONS)[number];
@@ -376,7 +461,7 @@ export interface AuthSettingsView {
   oidc: OidcSettings & { hasClientSecret: boolean };
 }
 /** Fonctionnalités réservées à l'édition Pro. */
-export const PRO_FEATURES = ['external-auth', 'audit-full', 'schema-tools', 'ai-assistant'] as const;
+export const PRO_FEATURES = ['external-auth', 'audit-full', 'schema-tools', 'ai-assistant', 'reports-federation'] as const;
 export type LicenseFeature = (typeof PRO_FEATURES)[number];
 /** Jours du journal affichés en édition Community ; tout reste enregistré. */
 export const COMMUNITY_AUDIT_DAYS = 7;

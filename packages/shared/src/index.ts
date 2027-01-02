@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, BULK_OPS, CONVERT_TYPES, DEFAULT_ROLES, ENGINES, FILE_SORTS, FILTER_OPS, GRANT_LEVELS, GRANULARITIES, IMPORT_MAX_SIZE, TRASH_DAYS_MAX, VALIDATION_ACTIONS, VALIDATION_LEVELS, LANGUAGES, MAX_SELECTION, ROLES, THEMES } from './model';
+import { AGGREGATES, AI_DEFAULT_MODEL, AI_PROVIDERS, BULK_OPS, CHART_TYPES, CONVERT_TYPES, CURRENCIES, DATE_BUCKETS, PAPER_SIZES, REPORT_AGGREGATES, REPORT_FORMATS, REPORT_MAX_GROUPS, REPORT_MAX_SOURCES, DEFAULT_ROLES, ENGINES, FILE_SORTS, FILTER_OPS, GRANT_LEVELS, GRANULARITIES, IMPORT_MAX_SIZE, TRASH_DAYS_MAX, VALIDATION_ACTIONS, VALIDATION_LEVELS, LANGUAGES, MAX_SELECTION, ROLES, THEMES } from './model';
 
 export * from './model';
 
@@ -117,6 +117,52 @@ export const buildSchema = z.object({
     limit,
   }),
 });
+
+const reportRef = z.object({ source: z.number().int().min(0).max(REPORT_MAX_SOURCES - 1), column: z.string().min(1).max(256) });
+const reportColumn = reportRef.extend({ label: z.string().max(120), format: z.enum(REPORT_FORMATS) });
+const reportText = z.string().max(300);
+const direction = z.enum(['asc', 'desc']);
+
+export const reportSpecSchema = z
+  .object({
+    sources: z
+      .array(z.object({ connectionId: z.string().min(1), db: database, schema: z.string().optional(), name: z.string().min(1) }))
+      .min(1)
+      .max(REPORT_MAX_SOURCES),
+    joins: z
+      .array(z.object({ type: z.enum(['inner', 'left']), on: z.array(z.object({ left: reportRef, right: z.string().min(1).max(256) })).min(1).max(5) }))
+      .max(REPORT_MAX_SOURCES - 1),
+    columns: z.array(reportColumn).max(100),
+    filters: z.array(reportRef.extend({ op: z.enum(FILTER_OPS), value: z.string().max(10_000).optional() })).max(20),
+    groups: z.array(reportColumn.extend({ bucket: z.enum(DATE_BUCKETS).optional(), dir: direction })).max(REPORT_MAX_GROUPS),
+    measures: z.array(reportColumn.extend({ fn: z.enum(REPORT_AGGREGATES) })).max(20),
+    sort: z.array(z.object({ column: z.number().int().min(0).max(99), dir: direction })).max(5),
+    summaryOnly: z.boolean(),
+    title: reportText,
+    subtitle: reportText,
+    footer: reportText,
+    paper: z.enum(PAPER_SIZES),
+    landscape: z.boolean(),
+    currency: z.enum(CURRENCIES),
+    chart: z.object({ type: z.enum(CHART_TYPES), measure: z.number().int().min(0).max(19) }).optional(),
+  })
+  .superRefine((spec, ctx) => {
+    const issue = (path: string) => ctx.addIssue({ code: 'custom', path: [path], message: 'invalid' });
+    const count = spec.sources.length;
+    if (spec.joins.length !== count - 1) issue('joins');
+    // Une jointure ne s'appuie que sur les sources qui la précèdent.
+    if (spec.joins.some((j, i) => j.on.some((o) => o.left.source > i))) issue('joins');
+    for (const key of ['columns', 'filters', 'groups', 'measures'] as const) {
+      if (spec[key].some((r) => r.source >= count)) issue(key);
+    }
+    if ([...spec.columns, ...spec.filters, ...spec.groups].some((r) => r.column === '*')) issue('columns');
+    if (spec.measures.some((m) => m.column === '*' && m.fn !== 'count')) issue('measures');
+    if (!spec.summaryOnly && !spec.columns.length) issue('columns');
+    if (spec.sort.some((s) => s.column >= spec.columns.length)) issue('sort');
+    if (spec.chart && (!spec.groups.length || spec.chart.measure >= spec.measures.length)) issue('chart');
+  });
+export const reportRunSchema = z.object({ spec: reportSpecSchema });
+export const reportSaveSchema = z.object({ name: z.string().trim().min(1).max(80), spec: reportSpecSchema });
 
 const newName = z.string().trim().min(1).max(128).refine((s) => !s.includes('\0'), 'name');
 const existing = z.string().min(1).max(256);

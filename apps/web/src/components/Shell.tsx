@@ -19,6 +19,7 @@ import { ServerPage } from './mongo/ServerPage';
 import { ObjectPage } from './ObjectPage';
 import { Preferences } from './Preferences';
 import { QueryTab } from './QueryTab';
+import { ReportsPage } from './reports/ReportsPage';
 import { DatabasePage as SqlDatabasePage } from './sql/DatabasePage';
 import { ServerPage as SqlServerPage } from './sql/ServerPage';
 import { CompareTab } from './sql/CompareTab';
@@ -30,7 +31,7 @@ import { tools, Tree, type DatabaseTarget, type ObjectSection, type ObjectTarget
 import { ErrorMessage } from './ui';
 import { UsersPage } from './UsersPage';
 
-type Page = 'home' | 'connections' | 'users' | 'authentication' | 'assistant' | 'audit' | 'license' | 'account';
+type Page = 'home' | 'reports' | 'connections' | 'users' | 'authentication' | 'assistant' | 'audit' | 'license' | 'account';
 
 type Tab = { id: string; title: string; connectionId: string } & (
   | { kind: 'object'; target: ObjectTarget; section: ObjectSection }
@@ -50,6 +51,9 @@ export function Shell({ user }: { user: User }) {
   const schemaTools = useFeature('schema-tools');
   const client = useQueryClient();
   const [active, setActive] = useState<string>('home');
+  // Une fois ouverte, la page des rapports reste montée : un rapport en cours n'est pas perdu.
+  const [reportsSeen, setReportsSeen] = useState(false);
+  if (active === 'reports' && !reportsSeen) setReportsSeen(true);
   const [tabs, setTabs] = useState<Tab[]>([]);
   const sequence = useRef(0);
   const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem('sidebar')) || 280));
@@ -135,7 +139,7 @@ export function Shell({ user }: { user: User }) {
 
   // Le mot de passe d'un compte externe se gère dans l'annuaire ou chez le fournisseur.
   const own: Page[] = user.source === 'local' ? ['account'] : [];
-  const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'authentication', 'assistant', 'audit', 'license', ...own] : ['home', ...own];
+  const pages: Page[] = user.role === 'admin' ? ['home', 'reports', 'connections', 'users', 'authentication', 'assistant', 'audit', 'license', ...own] : ['home', 'reports', ...own];
   // Une connexion supprimée ou désactivée ne doit plus garder d'onglet ouvert.
   const visible = tabs.filter((x) => usable.some((c) => c.id === x.connectionId));
   const current = visible.find((x) => x.id === active);
@@ -252,7 +256,7 @@ export function Shell({ user }: { user: User }) {
             ))}
           </div>
         )}
-        <div className="page" hidden={!pages.includes(active as Page)}>
+        <div className="page" hidden={!pages.includes(active as Page) || active === 'reports'}>
           {active === 'home' && (
             <>
               <h2>{t('home.welcome', { name: user.username })}</h2>
@@ -271,6 +275,11 @@ export function Shell({ user }: { user: User }) {
           {active === 'license' && <LicensePage />}
           {active === 'account' && <AccountPage />}
         </div>
+        {reportsSeen && (
+          <div className="page reports-page" hidden={active !== 'reports'}>
+            <ReportsPage connections={usable} />
+          </div>
+        )}
         {/* Les onglets restent montés pour conserver filtres, tri et page en changeant d'onglet. */}
         {visible.map((tab) => (
           <div key={tab.id} className="page object" hidden={active !== tab.id}>

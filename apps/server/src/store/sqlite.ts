@@ -1,15 +1,17 @@
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import Database from 'better-sqlite3';
-import { DuplicateError, HISTORY_MAX, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredUser } from './types';
+import { DuplicateError, HISTORY_MAX, usernameKey, type ConfigRepository, type Session, type StoredConnection, type StoredReport, type StoredUser } from './types';
 
 const SCHEMA = `
   create table if not exists users (id text primary key, username_key text not null unique, data text not null);
   create table if not exists connections (id text primary key, data text not null);
   create table if not exists audit (id integer primary key autoincrement, data text not null);
   create table if not exists queries (id text primary key, user_id text not null, connection_id text not null, at integer not null, named integer not null, data text not null);
+  create table if not exists reports (id text primary key, user_id text not null, data text not null);
   create table if not exists settings (key text primary key, data text not null);
   create table if not exists sessions (token_hash text primary key, user_id text not null, expires_at integer not null);
+  create index if not exists reports_owner on reports (user_id);
   create index if not exists sessions_user on sessions (user_id);
   create index if not exists sessions_expiry on sessions (expires_at);
   create index if not exists queries_owner on queries (user_id, connection_id, at);
@@ -48,6 +50,7 @@ export function sqliteRepository(file: string): ConfigRepository {
         db.prepare('delete from users where id = ?').run(id);
         db.prepare('delete from sessions where user_id = ?').run(id);
         db.prepare('delete from queries where user_id = ?').run(id);
+        db.prepare('delete from reports where user_id = ?').run(id);
         for (const c of many<StoredConnection>('select data from connections')) {
           if (!c.userIds.includes(id)) continue;
           c.userIds = c.userIds.filter((u) => u !== id);
@@ -96,6 +99,17 @@ export function sqliteRepository(file: string): ConfigRepository {
     },
     async deleteQuery(userId, id) {
       db.prepare('delete from queries where id = ? and user_id = ?').run(id, userId);
+    },
+
+    listReports: async (userId) =>
+      (db.prepare('select data from reports where user_id = ?').all(userId) as { data: string }[])
+        .map((r) => JSON.parse(r.data) as StoredReport)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    async saveReport(r) {
+      db.prepare('insert into reports values (?, ?, ?) on conflict(id) do update set data = excluded.data').run(r.id, r.userId, JSON.stringify(r));
+    },
+    async deleteReport(userId, id) {
+      db.prepare('delete from reports where id = ? and user_id = ?').run(id, userId);
     },
 
     async addAudit(entry) {
