@@ -91,7 +91,7 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
   );
 
   return (
-    <Split name="query" className="query" top={
+    <Split name="query" className="query flush" top={
     <>
       <div className="actions">
         <button className="primary" onClick={() => execute()} disabled={run.isPending} title="Ctrl+Enter">{t('query.run')}</button>

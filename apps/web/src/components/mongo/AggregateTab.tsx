@@ -108,7 +108,7 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
   const favorites = saved.data?.filter((e) => e.label) ?? [];
   const history = saved.data?.filter((e) => !e.label) ?? [];
   return (
-    <Split name="aggregate" className="data aggregate" top={
+    <Split name="aggregate" className="data aggregate flush" top={
     <>
       <div className="actions">
         <Tabs items={[{ id: 'visual', label: t('mongo.visual') }, { id: 'json', label: 'JSON' }]} value={stages ? 'visual' : 'json'} onChange={(m) => (m === 'visual' ? toVisual() : toJson())} />
