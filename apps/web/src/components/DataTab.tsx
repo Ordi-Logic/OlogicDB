@@ -8,6 +8,7 @@ import { Icon } from './Icon';
 import { CellValue, cellText } from './CellValue';
 import { ImportDialog } from './ImportDialog';
 import { RowEditor } from './RowEditor';
+import { Split } from './Split';
 import type { ObjectTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
@@ -80,7 +81,8 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
   const remove = (key: Values) => window.confirm(t('data.confirmDelete')) && write.mutate({ method: 'DELETE', body: { key } });
 
   return (
-    <div className="data">
+    <>
+      <Split name="data" className="data" top={
       <form
         className="filters"
         onSubmit={(e) => {
@@ -110,7 +112,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
           {(draft.length > 0 || filters.length > 0) && <button className="primary">{t('data.apply')}</button>}
         </div>
       </form>
-
+      }>
       <div className="actions toolbar">
         {editable && <button onClick={() => openEditor(null)}>{t('data.addRow')}</button>}
         {editable && <button onClick={() => setImporting(true)}>{t('admin.import')}</button>}
@@ -189,6 +191,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
           <button aria-label={t('data.next')} title={t('data.next')} disabled={!page?.hasMore} onClick={() => { setOffset(offset + limit); scroller.current?.scrollTo({ top: 0 }); }}><Icon name="chevronRight" /></button>
         </div>
       </div>
+      </Split>
 
       {importing && (
         <ImportDialog
@@ -217,6 +220,6 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
           }}
         />
       )}
-    </div>
+    </>
   );
 }

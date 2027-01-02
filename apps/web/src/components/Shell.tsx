@@ -58,6 +58,9 @@ export function Shell({ user }: { user: User }) {
   const [panel, setPanel] = useStored<'menu' | 'explorer'>('sidebar-panel', 'explorer');
   const connections = useQuery({ queryKey: ['connections'], queryFn: () => api<ConnectionSummary[]>('/connections') });
 
+  // Une connexion désactivée n'apparaît plus, même chez l'administrateur.
+  const usable = (connections.data ?? []).filter((c) => !c.disabled);
+
   const logout = useMutation({
     mutationFn: () => api('/auth/logout', 'POST'),
     onSuccess: () => signOut(client),
@@ -133,8 +136,8 @@ export function Shell({ user }: { user: User }) {
   // Le mot de passe d'un compte externe se gère dans l'annuaire ou chez le fournisseur.
   const own: Page[] = user.source === 'local' ? ['account'] : [];
   const pages: Page[] = user.role === 'admin' ? ['home', 'connections', 'users', 'authentication', 'assistant', 'audit', 'license', ...own] : ['home', ...own];
-  // Une connexion supprimée ne doit plus garder d'onglet ouvert.
-  const visible = tabs.filter((x) => connections.data?.some((c) => c.id === x.connectionId));
+  // Une connexion supprimée ou désactivée ne doit plus garder d'onglet ouvert.
+  const visible = tabs.filter((x) => usable.some((c) => c.id === x.connectionId));
   const current = visible.find((x) => x.id === active);
   const activeObject =
     current?.kind === 'object'
@@ -170,13 +173,26 @@ export function Shell({ user }: { user: User }) {
               {t('nav.menu')}
             </button>
           </div>
-          <nav hidden={panel !== 'menu'}>
+          {/* Panneau replié : les pages restent accessibles par leur icône. */}
+          <nav hidden={!collapsed && panel !== 'menu'}>
             {pages.map((p) => (
-              <button key={p} aria-current={active === p ? 'page' : undefined} onClick={() => setActive(p)}>
+              <button key={p} aria-current={active === p ? 'page' : undefined} title={collapsed ? t(`nav.${p}`) : undefined} aria-label={t(`nav.${p}`)} onClick={() => setActive(p)}>
                 <Icon name={p} />
-                {t(`nav.${p}`)}
+                <span>{t(`nav.${p}`)}</span>
               </button>
             ))}
+            {collapsed && (
+              <button
+                title={t('nav.explorer')}
+                aria-label={t('nav.explorer')}
+                onClick={() => {
+                  setCollapsed(false);
+                  setPanel('explorer');
+                }}
+              >
+                <Icon name="database" />
+              </button>
+            )}
           </nav>
         </section>
         <section className={panel === 'explorer' ? 'explorer open' : 'explorer'}>
@@ -194,7 +210,7 @@ export function Shell({ user }: { user: User }) {
           {/* L'arbre reste monté pour garder son dépliage et son filtre. */}
           <div hidden={panel !== 'explorer'}>
             <ErrorMessage error={connections.error} />
-            <Tree connections={connections.data ?? []} userId={user.id} active={activeObject} onOpen={openObject} onTool={openTool} onPage={openPage} canWrite={user.role !== 'reader'} />
+            <Tree connections={usable} userId={user.id} active={activeObject} onOpen={openObject} onTool={openTool} onPage={openPage} canWrite={user.role !== 'reader'} />
           </div>
         </section>
         <footer>
@@ -241,7 +257,7 @@ export function Shell({ user }: { user: User }) {
             <>
               <h2>{t('home.welcome', { name: user.username })}</h2>
               <p>
-                {connections.data?.length === 0
+                {connections.data && !usable.length
                   ? t(user.role === 'admin' ? 'home.noConnectionAdmin' : 'home.noConnection')
                   : t('home.help')}
               </p>
@@ -309,7 +325,7 @@ export function Shell({ user }: { user: User }) {
             {(tab.kind === 'diagram' || tab.kind === 'compare') && !schemaTools && <ProNotice />}
             {tab.kind === 'diagram' && schemaTools && <DiagramTab target={tab.target} onOpen={openObject} />}
             {tab.kind === 'compare' && schemaTools && (
-              <CompareTab target={tab.target} connections={connections.data ?? []} onOpenScript={(target, script) => openTool('query', target, script)} />
+              <CompareTab target={tab.target} connections={usable} onOpenScript={(target, script) => openTool('query', target, script)} />
             )}
             {tab.kind === 'builder' && (
               <BuilderTab target={tab.target} canQuery={canQuery(tab.connectionId)} onOpenQuery={(text) => openTool('query', tab.target, text)} />

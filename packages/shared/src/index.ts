@@ -67,6 +67,7 @@ export type ConnectionInput = z.input<typeof connectionSchema>;
 export type ConnectionData = Omit<z.output<typeof connectionSchema>, 'password' | 'readPassword' | 'uri'>;
 export interface Connection extends ConnectionData {
   id: string;
+  disabled: boolean;
   hasPassword: boolean;
   hasReadPassword: boolean;
   /** URI enregistrée, secrets remplacés par `***`. */

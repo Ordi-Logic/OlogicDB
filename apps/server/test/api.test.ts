@@ -212,6 +212,25 @@ describe.each(stores)('API avec configuration $type', (store) => {
       await call('DELETE', `/api/connections/${other}`, undefined, admin);
     });
 
+    it('désactive une connexion sans la perdre', async () => {
+      const base = `/api/connections/${connectionId}`;
+      const browse = (cookie: string) => call('POST', `${base}/browse`, { db: 'main', name: 'product' }, cookie);
+      expect((await call('PATCH', base, { disabled: true }, reader)).status).toBe(403);
+      expect((await call('PATCH', base, { disabled: true }, admin)).body).toMatchObject({ disabled: true, userIds: [readerId] });
+
+      expect((await call('GET', '/api/connections', undefined, reader)).body).toEqual([]);
+      for (const cookie of [reader, admin]) expect((await browse(cookie)).body.error).toBe('connection_disabled');
+      expect((await call('GET', `${base}/databases`, undefined, admin)).status).toBe(409);
+      // La modifier ne la réactive pas.
+      const input = { name: 'Boutique', engine: 'sqlite', file: 'shop.db', userIds: [readerId] };
+      expect((await call('PUT', base, input, admin)).body.disabled).toBe(true);
+
+      expect((await call('PATCH', base, { disabled: false }, admin)).body.disabled).toBe(false);
+      expect((await browse(reader)).status).toBe(200);
+      const log = (await call('GET', '/api/audit', undefined, admin)).body as { action: string; detail: string }[];
+      expect(log.filter((e) => e.action === 'connection').map((e) => e.detail)).toEqual(expect.arrayContaining(['disable', 'enable']));
+    });
+
     it('réserve la restauration aux administrateurs et la comparaison à qui a les deux connexions', async () => {
       await call('PATCH', `/api/users/${readerId}`, { role: 'editor' }, admin);
       const sql = `/api/connections/${connectionId}/sql`;

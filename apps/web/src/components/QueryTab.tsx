@@ -9,6 +9,7 @@ import { Modal } from './Modal';
 import { useFeature } from '../license';
 import { PlanDialog } from './sql/PlanDialog';
 import { ResultGrid } from './ResultGrid';
+import { Split } from './Split';
 import type { DatabaseTarget } from './Tree';
 import { ErrorMessage, Field } from './ui';
 
@@ -90,7 +91,8 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
   );
 
   return (
-    <div className="query">
+    <Split name="query" className="query" top={
+    <>
       <div className="actions">
         <button className="primary" onClick={() => execute()} disabled={run.isPending} title="Ctrl+Enter">{t('query.run')}</button>
         {run.isPending && <button onClick={() => abort.current?.abort()}>{t('query.cancel')}</button>}
@@ -160,15 +162,18 @@ export function QueryTab({ target, initial, assistant }: { target: DatabaseTarge
         {list(queries.data?.filter((q) => q.name) ?? [], t('query.saved'))}
         {list(queries.data?.filter((q) => !q.name) ?? [], t('query.history'))}
       </div>
+      <ErrorMessage error={queries.error ?? save.error ?? remove.error} />
+    </>
+    }>
+      {!run.data && !run.error && !run.isPending && <p className="muted">{t('split.pending')}</p>}
       {run.isPending && <p>{t('query.running')}</p>}
       {run.error?.name === 'AbortError' ? <p className="muted">{t('query.cancelled')}</p> : <ErrorMessage error={run.error} />}
-      <ErrorMessage error={queries.error ?? save.error ?? remove.error} />
       {run.data && (
         <>
           <p className="muted">{t('query.duration', { count: run.data.durationMs })}</p>
           {run.data.sets.map((set, i) => <ResultGrid key={i} set={set} />)}
         </>
       )}
-    </div>
+    </Split>
   );
 }

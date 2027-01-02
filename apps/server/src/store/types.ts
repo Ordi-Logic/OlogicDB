@@ -10,6 +10,8 @@ export interface StoredConnection extends ConnectionData {
   passwordEnc: string | null;
   readPasswordEnc: string | null;
   uriEnc?: string | null;
+  /** Conservée, mais inutilisable tant qu'elle n'est pas réactivée. */
+  disabled?: boolean;
 }
 export interface StoredQuery extends SavedQuery {
   userId: string;

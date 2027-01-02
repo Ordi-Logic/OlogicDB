@@ -5,6 +5,7 @@ import { AGGREGATE_LIMITS, WRITE_STAGES, type MongoAggregateResult, type MongoFi
 import { api } from '../../api';
 import { useStored } from '../../useStored';
 import { params, type ObjectTarget } from '../Tree';
+import { Split } from '../Split';
 import { ErrorMessage, Tabs } from '../ui';
 import { columnsOf, JsonView, NO_PREFS, TableView, TreeView, ViewSwitch, type ColumnPrefs, type View } from './DocumentViews';
 import type { Json } from './format';
@@ -107,7 +108,8 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
   const favorites = saved.data?.filter((e) => e.label) ?? [];
   const history = saved.data?.filter((e) => !e.label) ?? [];
   return (
-    <div className="data aggregate">
+    <Split name="aggregate" className="data aggregate" top={
+    <>
       <div className="actions">
         <Tabs items={[{ id: 'visual', label: t('mongo.visual') }, { id: 'json', label: 'JSON' }]} value={stages ? 'visual' : 'json'} onChange={(m) => (m === 'visual' ? toVisual() : toJson())} />
         {unreadable && <small className="error" role="alert">{t('mongo.badPipeline')}</small>}
@@ -150,6 +152,9 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
         <SavedList title={t('mongo.favorites')} entries={favorites} onLoad={load} onRemove={(id) => remove.mutate(id)} />
         <SavedList title={t('mongo.history')} entries={history} onLoad={load} onRemove={(id) => remove.mutate(id)} />
       </div>
+    </>
+    }>
+      {!result && !run.error && !preview.error && <p className="muted">{t(run.isPending || preview.isPending ? 'query.running' : 'split.pending')}</p>}
       <ErrorMessage error={(run.error?.name === 'AbortError' ? null : run.error) ?? favorite.error ?? preview.error ?? remove.error ?? saved.error} />
       {result && (
         <>
@@ -164,6 +169,6 @@ export function AggregateTab({ target, userId }: { target: ObjectTarget; userId:
           {view === 'json' && <JsonView texts={result.documents} />}
         </>
       )}
-    </div>
+    </Split>
   );
 }

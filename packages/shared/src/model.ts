@@ -33,6 +33,8 @@ export interface ConnectionSummary {
   canQuery: boolean;
   /** L'assistant IA lui est proposé sur cette connexion. */
   assistant: boolean;
+  /** Transmis aux seuls administrateurs : les autres ne reçoivent pas la connexion. */
+  disabled?: boolean;
 }
 export interface Capabilities {
   schemas: boolean;
