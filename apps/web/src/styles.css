@@ -376,3 +376,12 @@ tr.disabled td:not(.actions) { color: var(--muted); }
 .flush .grid thead tr::after { position: sticky; top: 0; background: var(--raised); }
 .flush .grid th:first-child, .flush .grid td:first-child { border-left: 0; }
 .flush .grid thead th { border-top: 0; }
+/* Résultats de requête, d'agrégation et du constructeur : même plein cadre que la page de données. */
+.section > .split.flush { margin: 0; }
+.flush .split-bottom > .grid, .flush .result > .grid { border: 0; border-radius: 0; box-shadow: none; }
+.flush .split-bottom > .documents { padding: 8px 12px; }
+.flush .split-bottom > .actions, .flush .result > .actions { padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--raised); }
+.flush .split-bottom > .result { gap: 0; }
+.flush .split-bottom > .result ~ .result { border-top: 1px solid var(--border); }
+.flush .split-bottom > pre { margin: 8px 12px; }
+.flush .split-bottom > .success { margin: 8px 12px; }

@@ -165,7 +165,7 @@ export function ObjectPage({ target, userId, section, onSection, canWrite, onCha
         </div>
       )}
       {documents && visited.has('aggregate') && (
-        <div className="section object-body" hidden={section !== 'aggregate'}>
+        <div className="section" hidden={section !== 'aggregate'}>
           <AggregateTab target={target} userId={userId} />
         </div>
       )}

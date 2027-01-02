@@ -88,7 +88,7 @@ export function BuilderTab({ target, canQuery, onOpenQuery }: { target: Database
   const ready = !!state.from && all.length > 0 && state.joins.every((j) => j.table && j.left && j.right);
 
   return (
-    <Split name="builder" className="builder" top={
+    <Split name="builder" className="builder flush" top={
     <>
       <ErrorMessage error={tables.error ?? described.find((d) => d.error)?.error} />
       <fieldset>
