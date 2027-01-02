@@ -57,6 +57,7 @@ test('installation, connexion, exploration, langue et thème', async ({ page }) 
   await grid.getByRole('button', { name: 'montant' }).click();
   await grid.getByRole('button', { name: /montant/ }).click();
   await expect(firstId).toHaveText('120');
+  await page.getByRole('button', { name: 'Filtrer' }).click();
   await page.getByRole('button', { name: '+ Filtre' }).click();
   await page.getByLabel('Colonne').selectOption('montant');
   await page.getByLabel('Opérateur').selectOption('lte');
@@ -179,6 +180,7 @@ test('menu replié, connexion désactivée et zone de résultats redimensionnabl
   const separator = page.getByRole('separator', { name: /^(Resize the result area|Redimensionner la zone de résultats)$/ });
   const top = async () => (await separator.boundingBox())!.y;
   await expect(page.locator('.grid')).toBeVisible();
+  await page.locator('main').getByRole('button', { name: /^(Filter|Filtrer)/ }).filter({ visible: true }).click();
   const before = await top();
   await separator.press('ArrowDown');
   await separator.press('ArrowDown');

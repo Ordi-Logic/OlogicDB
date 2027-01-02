@@ -146,10 +146,7 @@ td .actions, td.actions > * { display: inline-flex; margin-right: 6px; }
 .subtabs button:focus-visible { outline-offset: -2px; }
 .data { flex: 1; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
 .filters { display: flex; flex-direction: column; gap: 4px; }
-.filter-panel { flex: none; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); }
-.filter-toggle { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; border-radius: 10px; background: none; text-align: left; }
-.filter-toggle code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
-.filter-panel > div:not([hidden]) { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
+.filter-panel { display: flex; flex: none; flex-direction: column; gap: 8px; }
 .filter-footer { border-top: 1px solid var(--border); padding-top: 8px; }
 .spacer { flex: 1; }
 .grid { flex: 1; min-height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: var(--shadow); }
@@ -212,7 +209,7 @@ td .badge { margin: 0; }
 .segmented { display: inline-flex; flex: none; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .segmented button { display: inline-flex; border: 0; border-radius: 0; padding: 7px 12px; background: none; color: var(--muted); }
 .segmented button + button { border-left: 1px solid var(--border); }
-.segmented button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.segmented button:hover:not(:disabled, [aria-selected='true']) { background: var(--hover); color: var(--text); }
 .segmented button[aria-selected='true'] { background: var(--accent-soft); color: var(--accent); }
 .segmented button:focus-visible { outline-offset: -2px; }
 .toggle-button, .column-menu summary { display: inline-flex; align-items: center; gap: 6px; }
@@ -349,3 +346,33 @@ progress { width: 100%; }
 .split-bottom > .result { flex: 1 0 260px; }
 .split-bottom .result > .grid { flex: 1 1 0; max-height: none; }
 tr.disabled td:not(.actions) { color: var(--muted); }
+
+/* Page d'un objet : en-tête d'une ligne, puis les données bord à bord ; les autres sections gardent leurs marges. */
+.page.object:has(> .object-head) { padding: 0; gap: 0; overflow: hidden; }
+.object-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 12px; border-bottom: 1px solid var(--border); }
+.object-head h2 { font-size: 1.05rem; }
+.object-head h2, .object-head > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.object-head .segmented { flex: 0 1 auto; max-width: 100%; margin-left: auto; overflow-x: auto; }
+.object-head .segmented button { padding: 4px 12px; white-space: nowrap; }
+.object-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 16px 24px 24px; }
+.page.object > .object-body { flex: 1 1 0; }
+.object-body > * { flex-shrink: 0; }
+.object-body > .split, .object-body > .diagram { flex: 1; }
+.page.object > .flush, .section > .flush { flex: 1 1 0; min-height: 320px; gap: 0; }
+.section > .flush { min-height: 0; }
+.data-toolbar { flex: none; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--raised); }
+.applied-filter { max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.flush > .split { flex: 1; min-height: 0; margin: 0; }
+.flush .split-top { padding: 8px 12px; }
+.flush .split-bottom { gap: 0; padding: 0; }
+.flush .split-bottom > p, .flush .split-bottom > .selection { margin: 4px 12px; }
+.flush .data-view > .grid, .flush .data-view > .grid + .pager, .flush .pager { border: 0; border-radius: 0; box-shadow: none; }
+.flush .pager { border-top: 1px solid var(--border); }
+.flush .data-view > .documents { margin: 0; padding: 8px 12px; }
+.flush .grid > p { margin: 8px 12px; }
+/* La grille va jusqu'au bord : une cellule sans largeur absorbe la place libre, les colonnes gardent la leur. */
+.flush .grid table { min-width: 100%; }
+.flush .grid tr:has(> th, > td)::after { content: ''; display: table-cell; border-bottom: 1px solid var(--border); }
+.flush .grid thead tr::after { position: sticky; top: 0; background: var(--raised); }
+.flush .grid th:first-child, .flush .grid td:first-child { border-left: 0; }
+.flush .grid thead th { border-top: 0; }

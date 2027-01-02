@@ -34,8 +34,8 @@ export interface TabItem<T extends string> {
   icon?: IconName;
 }
 
-/** Onglets, ou bouton divisé si les éléments ont une icône : un seul est choisi ; les flèches, Début et Fin passent de l'un à l'autre. */
-export function Tabs<T extends string>({ items, value, onChange }: { items: readonly TabItem<T>[]; value: T; onChange: (id: T) => void }) {
+/** Onglets, ou bouton divisé si les éléments ont une icône ou si `segmented` est demandé : un seul est choisi ; les flèches, Début et Fin passent de l'un à l'autre. */
+export function Tabs<T extends string>({ items, value, onChange, segmented }: { items: readonly TabItem<T>[]; value: T; onChange: (id: T) => void; segmented?: boolean }) {
   const move = (e: KeyboardEvent<HTMLDivElement>) => {
     const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)')];
     const at = buttons.indexOf(e.target as HTMLButtonElement);
@@ -47,7 +47,7 @@ export function Tabs<T extends string>({ items, value, onChange }: { items: read
     next.click();
   };
   return (
-    <div className={items.every((i) => i.icon) ? 'segmented' : 'subtabs'} role="tablist" onKeyDown={move}>
+    <div className={segmented || items.every((i) => i.icon) ? 'segmented' : 'subtabs'} role="tablist" onKeyDown={move}>
       {items.map((item) => (
         <button
           key={item.id}

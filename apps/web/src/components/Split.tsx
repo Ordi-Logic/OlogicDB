@@ -7,7 +7,9 @@ const MIN_TOP = 40;
 const MIN_BOTTOM = 167;
 
 /** Partie droite divisée à l'horizontale : commandes en haut, résultats en bas. */
-export function Split({ name, className, top, children }: { name: string; className: string; top: ReactNode; children: ReactNode }) {
+export function Split({ name, className, top, children, open = true }: {
+  name: string; className: string; top: ReactNode; children: ReactNode; /** Faux : le haut et la poignée sont masqués, sans être démontés. */ open?: boolean;
+}) {
   const { t } = useTranslation();
   /** null : le haut prend la hauteur de son contenu. */
   const [height, setHeight] = useStored<number | null>(`split:${name}`, null);
@@ -28,11 +30,12 @@ export function Split({ name, className, top, children }: { name: string; classN
 
   return (
     <div className={`split ${className}`} ref={root}>
-      <div className={height === null ? 'split-top' : 'split-top sized'} ref={upper} style={{ height: height ?? undefined }}>
+      <div className={height === null ? 'split-top' : 'split-top sized'} ref={upper} style={{ height: height ?? undefined }} hidden={!open}>
         {top}
       </div>
       <div
         className="split-handle"
+        hidden={!open}
         role="separator"
         aria-orientation="horizontal"
         aria-label={t('split.resize')}
