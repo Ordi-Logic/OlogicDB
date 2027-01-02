@@ -28,6 +28,7 @@ const publicConnection = ({ passwordEnc, readPasswordEnc, uriEnc: _, ...c }: Sto
   ...(uri ? { uriMasked: maskUri(uri) } : {}),
   readUsername: c.readUsername ?? '',
   ai: !!c.ai,
+  disabled: !!c.disabled,
   hasPassword: !!passwordEnc,
   hasReadPassword: !!readPasswordEnc,
 });
@@ -72,6 +73,8 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     return {
       ...data,
       id,
+      // L'activation se change à part : modifier une connexion ne la réactive pas.
+      disabled: !!previous?.disabled,
       uriEnc: data.useUri ? (uri ? ctx.vault.encrypt(uri, `${id}:uri`) : keptUri) : null,
       // Avec une URI, les identifiants y sont : aucun autre mot de passe n'est gardé.
       passwordEnc: data.useUri ? null : secret(password, previous?.passwordEnc, 'username', id),
@@ -106,6 +109,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     const connection = await ctx.repo().getConnection(id);
     // Même réponse pour « inexistante » et « non autorisée ».
     if (!connection || !canAccess(user, connection)) throw new HttpError(404, 'not_found');
+    if (connection.disabled) throw new HttpError(409, 'connection_disabled');
     return connection;
   }
 
@@ -120,7 +124,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     });
     return user.role === 'admin'
       ? all.map((c) => ({ ...show(c), canQuery: true, assistant: enabled && !!c.ai }))
-      : all.filter((c) => canAccess(user, c)).map(summary);
+      : all.filter((c) => !c.disabled && canAccess(user, c)).map(summary);
   });
 
   app.post('/api/connections', async (req) => {
@@ -136,6 +140,15 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
     const connection = build(req.body, req.params.id, await find(req.params.id));
     await ctx.repo().saveConnection(connection);
     await audit(ctx, admin.username, 'connection', connection.name, `update, ${connection.engine}, users: ${connection.userIds.length}`);
+    return show(connection);
+  });
+
+  app.patch<Id>('/api/connections/:id', async (req) => {
+    const admin = await requireUser(ctx, req, 'admin');
+    const { disabled } = z.object({ disabled: z.boolean() }).parse(req.body);
+    const connection = { ...(await find(req.params.id)), disabled };
+    await ctx.repo().saveConnection(connection);
+    await audit(ctx, admin.username, 'connection', connection.name, disabled ? 'disable' : 'enable');
     return show(connection);
   });
 

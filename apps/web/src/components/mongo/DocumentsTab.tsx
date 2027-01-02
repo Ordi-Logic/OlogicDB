@@ -6,6 +6,7 @@ import { api, download } from '../../api';
 import { useStored } from '../../useStored';
 import { Icon } from '../Icon';
 import { DocumentEditor } from '../RowEditor';
+import { Split } from '../Split';
 import { params, type ObjectTarget } from '../Tree';
 import { ErrorMessage } from '../ui';
 import { columnsOf, flatten, JsonView, moved, NO_PREFS, TableView, TreeView, valueAt, ViewSwitch, type ColumnPrefs, type View } from './DocumentViews';
@@ -249,7 +250,8 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
     : undefined;
 
   return (
-    <div className="data">
+    <>
+      <Split name="documents" className="data" top={
       <FilterBar
         key={filterKey}
         open={filtering}
@@ -266,7 +268,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
       >
         <SavedFilters saved={saved} applied={applied} onLoad={load} />
       </FilterBar>
-
+      }>
       <div className="actions view-bar">
         {editable && <button aria-label={t('data.addDocument')} title={t('data.addDocument')} onClick={() => openEditor(null)}><Icon name="plus" /></button>}
         <button aria-label={t('common.refresh')} title={t('common.refresh')} onClick={() => { cursors.current.clear(); void client.invalidateQueries({ queryKey: scope }); }}><Icon name="refresh" /></button>
@@ -373,6 +375,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
           <button aria-label={t('data.next')} title={t('data.next')} disabled={!page?.hasMore || query.isPlaceholderData} onClick={() => go(offset + limit)}><Icon name="chevronRight" /></button>
         </div>
       </div>
+      </Split>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} title={menu.path} items={menuItems(menu)} onClose={() => setMenu(null)} />}
       {more && <ContextMenu x={more.x} y={more.y} title={t('mongo.moreActions')} items={moreItems} onClose={() => setMore(null)} />}
@@ -419,6 +422,6 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
           }}
         />
       )}
-    </div>
+    </>
   );
 }

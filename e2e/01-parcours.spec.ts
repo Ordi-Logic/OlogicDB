@@ -149,3 +149,47 @@ test('licence : fonctions Pro verrouillées, puis activées par la clé', async 
   await page.getByRole('button', { name: /^(Audit log|Journal)$/ }).click();
   await expect(page.locator('.pro-notice')).toHaveCount(0);
 });
+
+test('menu replié, connexion désactivée et zone de résultats redimensionnable', async ({ page }) => {
+  await page.goto('/');
+  await page.getByLabel(/^(Username|Identifiant)$/).fill('admin');
+  await page.getByLabel(/^(Password|Mot de passe)$/).fill('mot-de-passe-long');
+  await page.getByRole('button', { name: /^(Sign in|Se connecter)$/ }).click();
+  const aside = page.locator('aside');
+  const connections = /^(Connections|Connexions)$/;
+
+  // Replié, le panneau garde les icônes des pages.
+  await page.getByRole('button', { name: /^(Collapse panel|Replier le panneau)$/ }).click();
+  await aside.getByRole('button', { name: connections }).click();
+  await expect(page.getByRole('cell', { name: 'Boutique', exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/replie.png' });
+  await aside.getByRole('button', { name: /^(Explorer|Explorateur)$/ }).click();
+  const node = aside.getByRole('button', { name: 'Boutique', exact: true });
+  await expect(node).toBeVisible();
+
+  // Désactivée, la connexion quitte l'explorateur ; réactivée, elle revient.
+  await page.getByRole('button', { name: /^(Disable|Désactiver)$/ }).click();
+  await expect(node).toHaveCount(0);
+  await page.getByRole('button', { name: /^(Enable|Activer)$/ }).click();
+  await expect(node).toBeVisible();
+
+  // Le séparateur agrandit le haut au détriment des résultats.
+  await node.click();
+  await page.locator('main').getByRole('button', { name: 'facture', exact: true }).click();
+  const separator = page.getByRole('separator', { name: /^(Resize the result area|Redimensionner la zone de résultats)$/ });
+  const top = async () => (await separator.boundingBox())!.y;
+  await expect(page.locator('.grid')).toBeVisible();
+  const before = await top();
+  await separator.press('ArrowDown');
+  await separator.press('ArrowDown');
+  expect(await top()).toBeGreaterThan(before + 30);
+  const box = (await separator.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2, box.y + 150);
+  await page.mouse.up();
+  expect(await top()).toBeGreaterThan(box.y + 100);
+  await page.screenshot({ path: 'test-results/separateur.png' });
+  await separator.dblclick();
+  expect(await top()).toBeLessThan(before + 5);
+});

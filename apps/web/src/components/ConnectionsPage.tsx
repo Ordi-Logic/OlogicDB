@@ -17,7 +17,7 @@ function ConnectionForm({ connection, onDone }: { connection: Connection | null;
   const client = useQueryClient();
   const [form, setForm] = useState<ConnectionInput>(() => {
     if (!connection) return empty;
-    const { id: _, hasPassword: __, hasReadPassword: ___, uriMasked: ____, ...data } = connection;
+    const { id: _, hasPassword: __, hasReadPassword: ___, uriMasked: ____, disabled: _____, ...data } = connection;
     return data;
   });
   /** Formulaire guidé : présent quand ce mode est choisi. L'URI n'est écrite que s'il est modifié. */
@@ -206,6 +206,14 @@ export function ConnectionsPage() {
     onSuccess: () => client.invalidateQueries({ queryKey: ['connections'] }),
   });
 
+  const toggle = useMutation({
+    mutationFn: ({ id, disabled }: { id: string; disabled: boolean }) => api(`/connections/${id}`, 'PATCH', { disabled }),
+    onSuccess: async (_, { id }) => {
+      for (const key of ['tree', 'data']) client.removeQueries({ queryKey: [key, id] });
+      await client.invalidateQueries({ queryKey: ['connections'] });
+    },
+  });
+
   if (editing) return <ConnectionForm connection={editing === 'new' ? null : editing} onDone={() => setEditing(null)} />;
 
   return (
@@ -213,7 +221,7 @@ export function ConnectionsPage() {
       <div className="actions">
         <button className="primary" onClick={() => setEditing('new')}>{t('connections.new')}</button>
       </div>
-      <ErrorMessage error={list.error ?? remove.error} />
+      <ErrorMessage error={list.error ?? toggle.error ?? remove.error} />
       <div className="scroll">
         <table>
           <thead>
@@ -221,12 +229,15 @@ export function ConnectionsPage() {
           </thead>
           <tbody>
             {list.data?.map((c) => (
-              <tr key={c.id}>
-                <td>{c.name}</td>
+              <tr key={c.id} className={c.disabled ? 'disabled' : undefined}>
+                <td>{c.name}{c.disabled && <span className="badge">{t('connections.disabled')}</span>}</td>
                 <td>{c.engine}</td>
                 <td>{c.engine === 'sqlite' ? c.file : c.useUri ? c.uriMasked : `${c.host}${c.port ? `:${c.port}` : ''}`}</td>
                 <td className="actions">
                   <button onClick={() => setEditing(c)}>{t('common.edit')}</button>
+                  <button disabled={toggle.isPending} onClick={() => toggle.mutate({ id: c.id, disabled: !c.disabled })}>
+                    {t(c.disabled ? 'connections.enable' : 'connections.disable')}
+                  </button>
                   <button
                     className="danger"
                     onClick={() => window.confirm(t('connections.confirmDelete', { name: c.name })) && remove.mutate(c.id)}

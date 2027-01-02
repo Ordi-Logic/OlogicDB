@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { AGGREGATES, FILTER_OPS, type Aggregate, type BuilderSpec, type ColumnRef, type FilterOp, type ResultSet, type TableColumns } from '@ologicdb/shared/model';
 import { api } from '../api';
 import { ResultGrid } from './ResultGrid';
+import { Split } from './Split';
 import { describeQuery, type DatabaseTarget } from './Tree';
 import { ErrorMessage } from './ui';
 
@@ -87,7 +88,8 @@ export function BuilderTab({ target, canQuery, onOpenQuery }: { target: Database
   const ready = !!state.from && all.length > 0 && state.joins.every((j) => j.table && j.left && j.right);
 
   return (
-    <div className="builder">
+    <Split name="builder" className="builder" top={
+    <>
       <ErrorMessage error={tables.error ?? described.find((d) => d.error)?.error} />
       <fieldset>
         <legend>{t('builder.tables')}</legend>
@@ -193,7 +195,10 @@ export function BuilderTab({ target, canQuery, onOpenQuery }: { target: Database
           <input type="number" min={1} max={10000} value={state.limit} onChange={(e) => update({ limit: Math.min(10000, Math.max(1, Number(e.target.value) || 1)) })} />
         </label>
       </div>
+    </>
+    }>
       <ErrorMessage error={build.error} />
+      {!build.data && !build.error && <p className="muted">{t(build.isPending ? 'query.running' : 'split.pending')}</p>}
       {build.data && (
         <>
           <pre>{build.data.text}</pre>
@@ -205,6 +210,6 @@ export function BuilderTab({ target, canQuery, onOpenQuery }: { target: Database
           {build.data.sets.map((set, i) => <ResultGrid key={i} set={set} />)}
         </>
       )}
-    </div>
+    </Split>
   );
 }
