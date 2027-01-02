@@ -251,27 +251,14 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
 
   return (
     <>
-      <Split name="documents" className="data" top={
-      <FilterBar
-        key={filterKey}
-        open={filtering}
-        onToggle={() => setFiltering(!filtering)}
-        fields={fields.data ?? []}
-        applied={applied}
-        onApply={(filter) => {
-          setApplied(filter);
-          restart();
-          // Même filtre réappliqué : relire.
-          if (filter === applied) void client.invalidateQueries({ queryKey: scope });
-          if (filter) saved.save.mutate({ filter });
-        }}
-      >
-        <SavedFilters saved={saved} applied={applied} onLoad={load} />
-      </FilterBar>
-      }>
-      <div className="actions view-bar">
+      <div className="data flush">
+      <div className="actions view-bar data-toolbar">
         {editable && <button aria-label={t('data.addDocument')} title={t('data.addDocument')} onClick={() => openEditor(null)}><Icon name="plus" /></button>}
         <button aria-label={t('common.refresh')} title={t('common.refresh')} onClick={() => { cursors.current.clear(); void client.invalidateQueries({ queryKey: scope }); }}><Icon name="refresh" /></button>
+        <button className="toggle-button" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
+          {t('mongo.filter')}
+        </button>
+        {applied && <code className="applied-filter" title={applied}>{applied.replace(/\s+/g, ' ')}</code>}
         {view === 'table' && (
           <>
             <button className="toggle-button" aria-pressed={prefs.flat} onClick={() => setPrefs({ ...prefs, flat: !prefs.flat })}>
@@ -327,6 +314,22 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
         </button>
       </div>
 
+      <Split name="documents" className="data-split" open={filtering} top={
+      <FilterBar
+        key={filterKey}
+        fields={fields.data ?? []}
+        applied={applied}
+        onApply={(filter) => {
+          setApplied(filter);
+          restart();
+          // Même filtre réappliqué : relire.
+          if (filter === applied) void client.invalidateQueries({ queryKey: scope });
+          if (filter) saved.save.mutate({ filter });
+        }}
+      >
+        <SavedFilters saved={saved} applied={applied} onLoad={load} />
+      </FilterBar>
+      }>
       {chosen.length > 0 && (
         <div className="actions selection">
           <span>{t('mongo.selected', { count: chosen.length })}</span>
@@ -376,6 +379,7 @@ export function DocumentsTab({ target, userId, canWrite, filter: requested }: {
         </div>
       </div>
       </Split>
+      </div>
 
       {menu && <ContextMenu x={menu.x} y={menu.y} title={menu.path} items={menuItems(menu)} onClose={() => setMenu(null)} />}
       {more && <ContextMenu x={more.x} y={more.y} title={t('mongo.moreActions')} items={moreItems} onClose={() => setMore(null)} />}

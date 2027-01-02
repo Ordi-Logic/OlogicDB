@@ -27,6 +27,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
   const [offset, setOffset] = useState(0);
   const [editing, setEditing] = useState<Editing>(null);
   const [importing, setImporting] = useState(false);
+  const [filtering, setFiltering] = useState(false);
 
   const url = `/connections/${target.connectionId}`;
   const object = { db: target.database, schema: target.schema, name: target.name };
@@ -82,7 +83,21 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
 
   return (
     <>
-      <Split name="data" className="data" top={
+      <div className="data flush">
+      <div className="actions data-toolbar">
+        {editable && <button onClick={() => openEditor(null)}>{t('data.addRow')}</button>}
+        {editable && <button onClick={() => setImporting(true)}>{t('admin.import')}</button>}
+        <button aria-label={t('common.refresh')} title={t('common.refresh')} onClick={() => void client.invalidateQueries({ queryKey: scope })}><Icon name="refresh" /></button>
+        <button className="toggle-button" aria-expanded={filtering} onClick={() => setFiltering(!filtering)}>
+          {t('mongo.filter')}
+          {filters.length > 0 && <span className="badge">{filters.length}</span>}
+        </button>
+        <span className="spacer" />
+        <button onClick={() => exporting.mutate('csv')} disabled={exporting.isPending}>{t('data.exportCsv')}</button>
+        <button onClick={() => exporting.mutate('json')} disabled={exporting.isPending}>{t('data.exportJson')}</button>
+      </div>
+
+      <Split name="data" className="data-split" open={filtering} top={
       <form
         className="filters"
         onSubmit={(e) => {
@@ -113,14 +128,6 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
         </div>
       </form>
       }>
-      <div className="actions toolbar">
-        {editable && <button onClick={() => openEditor(null)}>{t('data.addRow')}</button>}
-        {editable && <button onClick={() => setImporting(true)}>{t('admin.import')}</button>}
-        <button onClick={() => void client.invalidateQueries({ queryKey: scope })}>{t('common.refresh')}</button>
-        <button onClick={() => exporting.mutate('csv')} disabled={exporting.isPending}>{t('data.exportCsv')}</button>
-        <button onClick={() => exporting.mutate('json')} disabled={exporting.isPending}>{t('data.exportJson')}</button>
-      </div>
-
       <ErrorMessage error={query.error ?? count.error ?? exporting.error ?? (editing ? null : write.error)} />
       {exporting.data?.truncated && <p className="error">{t('data.truncatedExport', { count: EXPORT_MAX_ROWS })}</p>}
       {editable && page && rows.length > 0 && page.rowKeys.every((k) => !k) && <p className="muted">{t('data.noKey')}</p>}
@@ -192,6 +199,7 @@ export function DataTab({ target, canWrite }: { target: ObjectTarget; canWrite: 
         </div>
       </div>
       </Split>
+      </div>
 
       {importing && (
         <ImportDialog

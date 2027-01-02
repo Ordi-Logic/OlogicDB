@@ -154,49 +154,52 @@ export function ObjectPage({ target, userId, section, onSection, canWrite, onCha
   const label = (s: ObjectSection) => t(documents ? names[s] : `views.${s}`);
   return (
     <>
-      <h2>{bucket ?? target.name}</h2>
-      <p className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</p>
-      <Tabs items={sections.map((s) => ({ id: s, label: label(s) }))} value={section} onChange={onSection} />
-      {documents ? (
-        <>
-          {visited.has('data') && (
-            <div className="section" hidden={section !== 'data'}>
-              <DocumentsTab target={target} userId={userId} canWrite={canWrite} filter={filter} />
-            </div>
-          )}
-          {visited.has('aggregate') && (
-            <div className="section" hidden={section !== 'aggregate'}>
-              <AggregateTab target={target} userId={userId} />
-            </div>
-          )}
-          {bucket !== null && section === 'files' && <FilesTab target={target} bucket={bucket} canWrite={canWrite} />}
-          {bucket === null && section === 'index' && <IndexesTab target={target} canWrite={canWrite} onChanged={onChanged} />}
-          {bucket !== null && section === 'index' && [target.name, `${bucket}.chunks`].map((name) => (
-            <div key={name}>
-              <h3>{name}</h3>
-              <IndexesTab target={{ ...target, name }} canWrite={canWrite} onChanged={onChanged} />
-            </div>
-          ))}
-          {bucket !== null && section === 'info' && <BucketInfo target={target} bucket={bucket} canWrite={canWrite} onChanged={onChanged} />}
-          {section === 'schema' && (
-            <SchemaTab target={target} onFilter={(text) => { setFilter({ text }); onSection('data'); }} />
-          )}
-          {section === 'trash' && <TrashTab target={target} canWrite={canWrite} />}
-          {section === 'validation' && <ValidationTab target={target} canWrite={canWrite} onChanged={onChanged} />}
-        </>
-      ) : (
-        <>
-          {section === 'data' && <DataTab target={target} canWrite={canWrite} />}
-          {section === 'structure' && <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
-        </>
+      <header className="object-head">
+        <h2>{bucket ?? target.name}</h2>
+        <span className="muted">{[target.connectionName, target.database, target.schema].filter(Boolean).join(' › ')}</span>
+        <Tabs segmented items={sections.map((s) => ({ id: s, label: label(s) }))} value={section} onChange={onSection} />
+      </header>
+      {documents && visited.has('data') && (
+        <div className="section" hidden={section !== 'data'}>
+          <DocumentsTab target={target} userId={userId} canWrite={canWrite} filter={filter} />
+        </div>
       )}
-      {section === 'info' && documents && bucket === null && (
-        <InfoTab
-          target={target}
-          canWrite={canWrite}
-          onChanged={onChanged}
-          onOpenSource={(name) => onOpen({ ...target, name, kind: 'collection' })}
-        />
+      {documents && visited.has('aggregate') && (
+        <div className="section object-body" hidden={section !== 'aggregate'}>
+          <AggregateTab target={target} userId={userId} />
+        </div>
+      )}
+      {!documents && section === 'data' && <DataTab target={target} canWrite={canWrite} />}
+      {section !== 'data' && section !== 'aggregate' && (
+        <div className="object-body">
+          {!documents && section === 'structure' && <Structure target={target} canWrite={canWrite} onChanged={onChanged} />}
+          {documents && (
+            <>
+              {bucket !== null && section === 'files' && <FilesTab target={target} bucket={bucket} canWrite={canWrite} />}
+              {bucket === null && section === 'index' && <IndexesTab target={target} canWrite={canWrite} onChanged={onChanged} />}
+              {bucket !== null && section === 'index' && [target.name, `${bucket}.chunks`].map((name) => (
+                <div key={name}>
+                  <h3>{name}</h3>
+                  <IndexesTab target={{ ...target, name }} canWrite={canWrite} onChanged={onChanged} />
+                </div>
+              ))}
+              {bucket !== null && section === 'info' && <BucketInfo target={target} bucket={bucket} canWrite={canWrite} onChanged={onChanged} />}
+              {section === 'schema' && (
+                <SchemaTab target={target} onFilter={(text) => { setFilter({ text }); onSection('data'); }} />
+              )}
+              {section === 'trash' && <TrashTab target={target} canWrite={canWrite} />}
+              {section === 'validation' && <ValidationTab target={target} canWrite={canWrite} onChanged={onChanged} />}
+              {section === 'info' && bucket === null && (
+                <InfoTab
+                  target={target}
+                  canWrite={canWrite}
+                  onChanged={onChanged}
+                  onOpenSource={(name) => onOpen({ ...target, name, kind: 'collection' })}
+                />
+              )}
+            </>
+          )}
+        </div>
       )}
     </>
   );
