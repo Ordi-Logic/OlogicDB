@@ -1,1 +1,1 @@
-{"name":"@ologicdb/drivers","version":"0.6.0","private":true,"type":"module","exports":"./src/index.ts","dependencies":{"@ologicdb/shared":"^0.6.0","better-sqlite3":"^13.2.0","bson":"^8.0.0","mongodb":"^8.0.0","mssql":"^12.8.9","mysql2":"^3.27.0","oracledb":"^26.2.0","pg":"^8.23.1"}}
+{"name":"@ologicdb/drivers","version":"0.6.1","private":true,"type":"module","exports":"./src/index.ts","dependencies":{"@ologicdb/shared":"^0.6.1","better-sqlite3":"^13.2.0","bson":"^8.0.0","mongodb":"^8.0.0","mssql":"^12.8.9","mysql2":"^3.27.0","oracledb":"^26.2.0","pg":"^8.23.1"}}
