@@ -14,6 +14,7 @@ Disponible :
 - navigateur de données : pagination, tri, filtres, ajout, modification et suppression de lignes et de documents, export CSV et JSON ;
 - éditeur de requêtes SQL et MongoDB avec autocomplétion, interruption, historique et requêtes enregistrées ;
 - constructeur visuel : jointures, filtres, tri, agrégats ;
+- générateur de rapports : données de plusieurs bases et moteurs, groupes, sous-totaux, graphiques, impression et PDF ;
 - diagramme des relations d'une base SQL, comparaison des structures de deux bases, plan d'exécution estimé ;
 - sauvegarde et restauration des bases SQL et MongoDB ;
 - administration : bases, tables et collections, colonnes, index, vues, comptes des bases, import CSV et JSON ;
@@ -42,6 +43,8 @@ Ces droits s'appliquent dans OlogicDB. Pour une protection garantie par la base 
 | Connexion LDAP / Active Directory et SSO | non | oui |
 | Journal | 7 derniers jours affichés (tout reste enregistré) | complet |
 | Comparaison de structures, diagramme, plan d'exécution | non | oui |
+| Rapports sur une seule base | oui | oui |
+| Rapports reliant plusieurs bases ou connexions | non | oui |
 | Assistant IA | non | oui |
 | Mises à jour et support par courriel | — | 12 mois inclus |
 
@@ -118,6 +121,16 @@ Chaque opération affiche les instructions exactes avant de les exécuter (mots 
 - **Diagramme** (page d'une base, ou menu 🛠) : tables, colonnes et flèches des clés étrangères ; clé primaire en gras, clés étrangères en couleur. Déplacement à la souris, zoom à la molette, clic sur une table pour l'ouvrir, export en SVG. 300 tables au plus ; les vues et les références vers une autre base ne sont pas dessinées.
 - **Comparaison** (mêmes accès) : deux bases du même moteur (MySQL et MariaDB comparables entre eux), sur une ou deux connexions. Tables, colonnes (type, nullité, valeur par défaut), index, clés et présence des vues ; index et clés sont comparés par colonnes, pas par nom. Le script proposé crée ce qui manque à la cible, **rien n'est exécuté** : relisez-le dans l'éditeur. Les éléments en trop ou différents n'y figurent qu'en commentaire. MySQL, MariaDB et SQLite n'exécutent qu'une instruction à la fois (sélectionnez-la puis Ctrl+Entrée). Non comparés : contraintes `check`, définitions des vues, déclencheurs, procédures, classements, ordre et condition des index.
 - **Plan d'exécution** (bouton **Plan** de l'éditeur, mêmes droits que la saisie) : plan **estimé** d'une instruction `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` ou `REPLACE`, sélectionnée ou seule dans l'éditeur ; les parcours complets sont signalés. La requête n'est pas exécutée (le moteur peut toutefois évaluer des expressions constantes pour planifier). SQL Server demande le droit `SHOWPLAN`.
+
+## Rapports
+
+Page **Rapports** du menu, ouverte à tous les rôles, sur les connexions attribuées. L'assistant guide le choix des tables ou collections, les liens entre elles (proposés d'après les clés étrangères, puis d'après les noms de colonnes), les colonnes et filtres, jusqu'à trois niveaux de groupe (dates par jour, mois, trimestre ou année), les calculs (somme, nombre, nombre distinct, moyenne, minimum, maximum) et la mise en page (Lettre ou A4, graphique facultatif).
+
+- **Comment** : OlogicDB lit chaque source, filtrée par son moteur, puis fait lui-même les liens et les calculs. On peut ainsi relier, par exemple, une table PostgreSQL à une collection MongoDB. Les sommes et moyennes décimales sont exactes.
+- **Limites** : 100 000 lignes par source après filtres, 200 000 après les liens, 10 000 lignes de détail et 10 000 groupes. Au-delà, le rapport est refusé avec la raison, jamais coupé.
+- **Liens** : les nombres sont comparés par valeur (`5` = `5.00`), le texte exactement (`007` ≠ `7`), `NULL` ne correspond à rien. Filtrer une source jointe ne garde que les lignes qui ont une correspondance, sauf avec « est nul ».
+- **PDF** : bouton **Imprimer / PDF**, puis « Enregistrer au format PDF » dans la fenêtre d'impression. Les numéros de page dépendent du navigateur (Chrome et Edge récents).
+- **Enregistrement** : le rapport (pas les données) est privé à son auteur. Les droits sur chaque connexion sont revérifiés à chaque exécution, et chaque exécution est inscrite au journal.
 
 ## Sauvegarde et restauration SQL
 

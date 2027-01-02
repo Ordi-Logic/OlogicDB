@@ -18,6 +18,7 @@ import { compareRoutes } from './compare';
 import { dataRoutes } from './data';
 import { mongoRoutes } from './mongo';
 import { mongoServerRoutes } from './mongoServer';
+import { reportRoutes } from './reports';
 import { queryRoutes } from './query';
 import { sqlBackupRoutes } from './sqlBackup';
 import { sqlServerRoutes } from './sqlServer';
@@ -181,6 +182,7 @@ export function connectionRoutes(app: FastifyInstance, ctx: AppContext) {
   mongoServerRoutes(app, ctx, access);
   sqlServerRoutes(app, ctx, access);
   queryRoutes(app, ctx, access);
+  reportRoutes(app, ctx, access);
   assistantRoutes(app, ctx, access);
   adminRoutes(app, ctx, access);
   compareRoutes(app, ctx, access);
